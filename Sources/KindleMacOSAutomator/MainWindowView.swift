@@ -1,0 +1,413 @@
+import KindleAutomatorCore
+import SwiftUI
+
+/// The main window: toolbar, library table, queue drawer, and status strip.
+struct MainWindowView: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		@Bindable var model = model
+		VStack(spacing: 0) {
+			ToolbarBar()
+			Divider()
+			if let banner = permissionBanner {
+				BannerView(text: banner, tint: .orange, actionTitle: hasMissingPermission ? "Request Permissions" : nil) {
+					model.requestPermissions()
+				}
+				Divider()
+			}
+			if let error = model.libraryError {
+				BannerView(text: error, tint: .red, actionTitle: nil) {}
+				Divider()
+			}
+			BookTableView()
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+			Divider()
+			QueueDrawer()
+			Divider()
+			StatusStrip()
+		}
+		.frame(minWidth: 1040, minHeight: 660)
+		.background(Color(nsColor: .windowBackgroundColor))
+	}
+
+	private var hasMissingPermission: Bool {
+		!model.permissions.accessibilityGranted || !model.permissions.inputMonitoringGranted
+	}
+
+	private var permissionBanner: String? {
+		var missing: [String] = []
+		if !model.permissions.accessibilityGranted { missing.append("Accessibility") }
+		if !model.permissions.inputMonitoringGranted { missing.append("Input Monitoring") }
+		var parts: [String] = []
+		if !missing.isEmpty {
+			let verb = missing.count == 1 ? "is" : "are"
+			parts.append("\(missing.joined(separator: " and ")) \(verb) required to automate Kindle for Mac.")
+		}
+		if !model.kindleRunning {
+			parts.append("Kindle for Mac is not running.")
+		}
+		return parts.isEmpty ? nil : parts.joined(separator: " ")
+	}
+}
+
+// MARK: - toolbar
+
+struct ToolbarBar: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		let counts = model.counts
+		ScrollView(.horizontal, showsIndicators: false) {
+			HStack(spacing: 6) {
+				BarButton(title: counts.downloadButtonTitle, enabled: counts.download > 0, help: "Download the selected cloud-only books") {
+					model.enqueueFromSelection(.download)
+				}
+				BarButton(title: counts.removeDownloadButtonTitle, enabled: counts.removeDownload > 0, help: "Remove the download for the selected downloaded books") {
+					model.enqueueFromSelection(.removeDownload)
+				}
+				BarButton(title: counts.addToCollectionButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
+				BarButton(title: counts.removeFromCollectionButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
+				Separator()
+				BarButton(title: counts.markReadButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
+				BarButton(title: counts.markUnreadButtonTitle, enabled: counts.markUnread > 0, help: "Mark the selected read books as unread") {
+					model.enqueueFromSelection(.markUnread)
+				}
+				Separator()
+				BarButton(title: "Select All", enabled: !model.books.isEmpty, help: "Select every book in the table") {
+					model.selectAllBooks()
+				}
+				BarButton(title: "Select None", enabled: !model.selection.isEmpty, help: "Clear the table selection") {
+					model.selectNoneBooks()
+				}
+				BarButton(title: counts.selectInKindleButtonTitle, enabled: counts.selectInKindle > 0, help: "Select the selected books in the Kindle app") {
+					model.enqueueFromSelection(.selectInKindle)
+				}
+			}
+			.padding(.horizontal, 12)
+			.padding(.vertical, 8)
+		}
+		.background(Color(nsColor: .windowBackgroundColor))
+	}
+}
+
+struct BarButton: View {
+	let title: String
+	let enabled: Bool
+	var help: String? = nil
+	let action: () -> Void
+
+	@State private var hovering = false
+
+	var body: some View {
+		Button(action: action) {
+			Text(title)
+				.font(.system(size: 12, weight: .medium))
+				.lineLimit(1)
+				.padding(.horizontal, 10)
+				.padding(.vertical, 5)
+				.contentShape(RoundedRectangle(cornerRadius: 6))
+		}
+		.buttonStyle(.plain)
+		.background(
+			RoundedRectangle(cornerRadius: 6)
+				.fill(hovering && enabled ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.055))
+		)
+		.overlay(
+			RoundedRectangle(cornerRadius: 6)
+				.stroke(Color.primary.opacity(0.12), lineWidth: 1)
+		)
+		.opacity(enabled ? 1 : 0.42)
+		.disabled(!enabled)
+		.onHover { hovering = $0 }
+		.help(help ?? title)
+		.accessibilityLabel(title)
+	}
+}
+
+struct Separator: View {
+	var body: some View {
+		Rectangle()
+			.fill(Color.primary.opacity(0.15))
+			.frame(width: 1, height: 18)
+			.padding(.horizontal, 3)
+	}
+}
+
+struct BannerView: View {
+	let text: String
+	let tint: Color
+	let actionTitle: String?
+	let action: () -> Void
+
+	var body: some View {
+		HStack(spacing: 8) {
+			Image(systemName: "exclamationmark.triangle.fill")
+				.foregroundStyle(tint)
+			Text(text)
+				.font(.callout)
+				.textSelection(.enabled)
+				.fixedSize(horizontal: false, vertical: true)
+			Spacer(minLength: 8)
+			if let actionTitle {
+				Button(actionTitle, action: action)
+					.controlSize(.small)
+			}
+		}
+		.padding(.horizontal, 12)
+		.padding(.vertical, 6)
+		.background(tint.opacity(0.10))
+	}
+}
+
+// MARK: - table
+
+struct BookTableView: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		@Bindable var model = model
+		Table(model.books, selection: $model.selection, sortOrder: $model.sortOrder) {
+			TableColumn("ID", value: \.id) { book in
+				Text(book.id)
+					.font(.system(.caption, design: .monospaced))
+					.lineLimit(1)
+					.truncationMode(.middle)
+					.help(book.id)
+			}
+			.width(min: 96, ideal: 120, max: 170)
+
+			TableColumn("Title", value: \.title) { book in
+				Text(book.title)
+					.lineLimit(1)
+					.help(book.title)
+			}
+			.width(min: 200, ideal: 340)
+
+			TableColumn("Author", value: \.author) { book in
+				Text(book.author)
+					.lineLimit(1)
+					.help(book.author)
+			}
+			.width(min: 120, ideal: 180)
+
+			TableColumn("Series", value: \.seriesText) { book in
+				Text(book.seriesText)
+					.lineLimit(1)
+					.help(book.seriesText)
+			}
+			.width(min: 100, ideal: 150)
+
+			TableColumn("Downloaded", value: \.downloadStateText) { book in
+				DownloadBadge(state: book.downloadState)
+			}
+			.width(min: 88, ideal: 100, max: 120)
+
+			TableColumn("Type", value: \.typeText) { book in
+				Text(book.typeText)
+					.foregroundStyle(.secondary)
+			}
+			.width(min: 70, ideal: 86, max: 110)
+
+			TableColumn("Collections", value: \.collectionsText) { book in
+				Text(book.collectionsText)
+					.lineLimit(1)
+					.help(book.collectionsText)
+			}
+			.width(min: 140, ideal: 220)
+		}
+	}
+
+}
+
+struct DownloadBadge: View {
+	let state: DownloadState
+
+	var body: some View {
+		HStack(spacing: 5) {
+			Circle()
+				.fill(colour)
+				.frame(width: 7, height: 7)
+			Text(state.label)
+		}
+		.help(state.detail)
+	}
+
+	private var colour: Color {
+		switch state {
+		case .downloaded: return .green
+		case .cloudOnly: return .gray
+		case .downloading: return .orange
+		case .unknown: return .red
+		}
+	}
+}
+
+// MARK: - queue drawer
+
+struct QueueDrawer: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		let counts = model.counts
+		VStack(spacing: 0) {
+			HStack(spacing: 6) {
+				Text("Queue")
+					.font(.system(size: 12, weight: .semibold))
+				if model.isPaused {
+					Text("Paused")
+						.font(.caption.weight(.semibold))
+						.foregroundStyle(.orange)
+				}
+				Spacer()
+				BarButton(title: model.isPaused ? "Resume Queue" : "Pause Queue", enabled: true, help: model.isPaused ? "Continue queued actions" : "Stop starting new queued actions") {
+					model.togglePause()
+				}
+				BarButton(title: "Clear Queue", enabled: !model.queue.isEmpty, help: "Stop the active action and remove every queued action") {
+					model.clearAllQueueActions()
+				}
+				BarButton(title: counts.clearActionsButtonTitle(selectedCount: model.selectedQueueActionCount), enabled: model.selectedQueueActionCount > 0, help: "Remove the checked queued actions") {
+					model.clearSelectedQueueActions()
+				}
+				BarButton(title: "Select All", enabled: !model.queue.isEmpty, help: "Check every queued action") {
+					model.selectAllQueueActions()
+				}
+				BarButton(title: "Select None", enabled: model.selectedQueueActionCount > 0, help: "Uncheck every queued action") {
+					model.selectNoneQueueActions()
+				}
+			}
+			.padding(.horizontal, 12)
+			.padding(.vertical, 7)
+			.background(Color(nsColor: .windowBackgroundColor))
+			Divider()
+			if model.queue.isEmpty {
+				VStack {
+					Spacer()
+					Text("No queued actions. Select books in the table, then use a toolbar action.")
+						.font(.callout)
+						.foregroundStyle(.secondary)
+					Spacer()
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+				.background(Color(nsColor: .controlBackgroundColor))
+			} else {
+				ScrollView {
+					LazyVStack(alignment: .leading, spacing: 0) {
+						ForEach(model.queue) { action in
+							QueueRow(
+								action: action,
+								checked: model.selectedQueueActions.contains(action.id),
+								onToggle: { model.toggleQueueActionSelection(action.id) }
+							)
+							Divider()
+						}
+					}
+				}
+				.background(Color(nsColor: .controlBackgroundColor))
+			}
+		}
+		.frame(height: 210)
+	}
+}
+
+struct QueueRow: View {
+	let action: QueuedAction
+	let checked: Bool
+	let onToggle: () -> Void
+
+	var body: some View {
+		HStack(alignment: .top, spacing: 8) {
+			Button(action: onToggle) {
+				Image(systemName: checked ? "checkmark.square.fill" : "square")
+					.font(.system(size: 13))
+					.foregroundStyle(checked ? Color.accentColor : Color.secondary)
+			}
+			.buttonStyle(.plain)
+			.help(checked ? "Uncheck this action" : "Check this action")
+			.accessibilityLabel(checked ? "Uncheck action" : "Check action")
+
+			Image(systemName: statusIcon)
+				.foregroundStyle(statusColour)
+				.frame(width: 16)
+
+			VStack(alignment: .leading, spacing: 2) {
+				Text(action.progressText)
+					.font(.system(size: 12, design: .monospaced))
+					.textSelection(.enabled)
+					.fixedSize(horizontal: false, vertical: true)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				Text("\(action.kind.title) · \(statusLabel) · \(action.createdAt.formatted(date: .omitted, time: .standard))")
+					.font(.caption2)
+					.foregroundStyle(.secondary)
+			}
+		}
+		.padding(.horizontal, 12)
+		.padding(.vertical, 6)
+	}
+
+	private var statusLabel: String {
+		switch action.status {
+		case .pending: return "Queued"
+		case .running: return "Running"
+		case .completed: return "Completed"
+		case .failed: return "Failed"
+		case .cancelled: return "Cancelled"
+		}
+	}
+
+	private var statusIcon: String {
+		switch action.status {
+		case .pending: return "clock"
+		case .running: return "play.circle.fill"
+		case .completed: return "checkmark.circle.fill"
+		case .failed: return "xmark.octagon.fill"
+		case .cancelled: return "stop.circle.fill"
+		}
+	}
+
+	private var statusColour: Color {
+		switch action.status {
+		case .pending: return .secondary
+		case .running: return .accentColor
+		case .completed: return .green
+		case .failed: return .red
+		case .cancelled: return .orange
+		}
+	}
+}
+
+// MARK: - status strip
+
+struct StatusStrip: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		@Bindable var model = model
+		let counts = model.libraryCounts
+		HStack(spacing: 10) {
+			Text("\(counts.total) books")
+			Text("·")
+			Text("\(counts.cloudOnly) cloud only")
+			Text("·")
+			Text("\(counts.downloading) downloading")
+			Text("·")
+			Text("\(counts.downloaded) downloaded")
+			if model.selection.isEmpty == false {
+				Text("·")
+				Text("\(model.selection.count) selected")
+			}
+			Spacer()
+			if let lastRefresh = model.lastRefresh {
+				Text("Refreshed \(lastRefresh.formatted(date: .omitted, time: .standard))")
+			}
+			Toggle("Voice", isOn: $model.voiceEnabled)
+				.toggleStyle(.checkbox)
+				.help("Speak the start and finish of a queue run")
+		}
+		.font(.caption)
+		.foregroundStyle(.secondary)
+		.padding(.horizontal, 12)
+		.padding(.vertical, 5)
+		.background(Color(nsColor: .windowBackgroundColor))
+	}
+}

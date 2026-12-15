@@ -1,0 +1,23 @@
+{
+  "originHash" : "496b7df4438523b9f8d56e0f84453e19a941a2aec2351fb46d631ce18634e655",
+  "pins" : [
+    {
+      "identity" : "macos-tcc",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/bevry-vibes/macos-tcc",
+      "state" : {
+        "revision" : "bd4c1249f7e2f46a853d495a896c7604719e7b5e",
+        "version" : "0.1.2"
+      }
+    },
+    {
+      "identity" : "say-voice",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/bevry-vibes/say-voice",
+      "state" : {
+        "revision" : "44a3acab273435b8c7d85f9753f1788edf4ff98a"
+      }
+    }
+  ],
+  "version" : 3
+}
