@@ -62,3 +62,19 @@ Move the Kindle for Mac download automation into its own public repository as a 
 - Added `DESIGN.md` sections for collection UI lessons, automated reading collections, the decision register, and design considerations for automated genre collections and Adler collections (How to Read a Book, Great Books of the Western World, A Syntopicon).
 - Developer diagnostics (`debug.*` control commands) stay on the local 0600 socket and are documented in DESIGN.md.
 - `swift test`: 23 tests in 7 suites pass. Rebuilt, signed, installed, and verified the release app.
+
+## status (2026-12-16, paused for now)
+
+- The release app is built, signed, and installed. Quit it after testing so no stay-awake assertions remain.
+- Pushed `e11f8e1` on `main`: Only menu, collection actions (toolbar menus and CLI), automated reading collections with the opt-in View menu checkbox, collection UI lessons in DESIGN.md, tests (23 pass), README, plan, and companion.
+
+## follow-ups for later
+
+- **Automated reading collections:** confirm the rules and thresholds (Unread = read flag set, Read = read flag unset, Reading = progress above 0% and below 99%, Finished = progress at least 99%, full books only) with the owner. Decide how to handle an existing manual collection named Finished before turning the checkbox on, because enabling it takes that collection over. Live-verify maintenance end to end on a library with no matching collection names.
+- **Mark as Read:** the toolbar button and count exist but are disabled.
+- **Genre collections:** not automatic from the Kindle database, which has no genre or subject column. If wanted, add an opt-in local metadata mapping (subjects, BISAC, or ASIN/title+author map) with a preview step and reuse the collection planner.
+- **Adler collections:** curate static bibliography lists (How to Read a Book reading list, Great Books of the Western World, optional A Syntopicon) and match them locally by normalized title and author with ASIN overrides. Keep separate opt-in collections reusing the collection engine, plus a one-shot create-from-list command. A Syntopicon is an index, so treat it as optional or fold it into Great Books. DESIGN.md section 7 has the full consideration.
+- **Select in Kindle:** still needs input-event access under Kindle-only Accessibility. Look for a pure-Accessibility path or use the context menu's Select Multiple Items item if it works.
+- **MCP server:** `kindle-macos-automator mcp` over stdio, forwarding `books_list`, `enqueue_action`, `queue_status`, and `queue_wait` to the same socket.
+- **CI and release workflows:** `swift build` and `swift test` on the pinned Xcode image plus a bundle build check; version bump, annotated tag, zipped app artifact with checksum.
+- **Developer diagnostics:** keep the `debug.*` control commands documented while exploring Kindle UI changes, or remove them once the collection flows are stable.

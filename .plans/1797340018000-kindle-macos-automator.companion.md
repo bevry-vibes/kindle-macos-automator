@@ -282,3 +282,13 @@ and another for Adler's syntopicon:
 https://en.wikipedia.org/wiki/A_Syntopicon
 
 just consider the best way to implement those adler collections, or whether they just make sense to be a single automated collection
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a9e3c97001Zf5vMMjmHrsp6F", "time": "2026-12-15T16:52:01.255Z" }
+```
+
+okay, we'll leave it there for now, close the app, and do commits and push, with plan and companion, noting our followups for later
