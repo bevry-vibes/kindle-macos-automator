@@ -10,6 +10,7 @@ import KindleAutomatorCore
 			WindowCoordinator.shared.showMainWindow()
 		}
 		model.startControlServer()
+		PowerAssertion.shared.acquire()
 		buildMenu()
 		appLog("app launched: version \(AppInfo.version) background=\(LaunchOptions.isBackground) pid=\(ProcessInfo.processInfo.processIdentifier)")
 		if LaunchOptions.isBackground {

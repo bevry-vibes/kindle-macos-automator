@@ -125,6 +125,8 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 - Log file: `~/Library/Application Support/Kindle macOS Automator/log.txt`. Diagnostics such as Accessibility trees and failure screenshots go in the `diagnostics` folder beside it.
 - The View menu has Refresh Library (Command-R) and Show Log (Command-L). Show Log opens a separate window that streams the log file.
 - The Window menu has Show Main Window (Command-0). Closing the main window keeps the app and its queue alive. The Dock icon and the menu reopen the window.
+- Toolbar Select and Unselect are pull-down menus. Select has All, None, Read, Unread, Downloaded, Cloud, Type, and Collection. Unselect has All, Read, Unread, Downloaded, Cloud, Type, and Collection. Select adds matching rows to the selection. Unselect removes matching rows. The Type and Collection submenus list the values present in the library. The rules live in `SelectionCriterion`, so the CLI can reuse them.
+- While the app runs it holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` assertions named "Kindle macOS Automator is running". Quitting releases both. This keeps macOS from locking while a queue runs, which also keeps a temporary Accessibility approval alive. The assertions appear in `pmset -g assertions`.
 
 ## 4. Hard-won lessons and revisions
 

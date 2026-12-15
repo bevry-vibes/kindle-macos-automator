@@ -452,8 +452,13 @@ public final class AutomatorEngine: @unchecked Sendable {
 			guard let pressed = pressContextItem(driver: driver, labels: ["Mark as Unread"]) else {
 				let menu = driver.contextMenuLabels()
 				driver.closeContextMenu()
-				let detail = menu.isEmpty ? "no menu items" : menu.joined(separator: ", ")
-				run.action.setResult(BookResult(.failed, "Kindle offered no Mark as Unread item (menu: \(detail))"), for: id)
+				if menu.contains("Mark as Read") {
+					// Kindle shows Mark as Read only for a book that is already unread.
+					run.action.setResult(BookResult(.skipped, "Already unread"), for: id)
+				} else {
+					let detail = menu.isEmpty ? "no menu items" : menu.joined(separator: ", ")
+					run.action.setResult(BookResult(.failed, "Kindle offered no Mark as Unread item (menu: \(detail))"), for: id)
+				}
 				run.report()
 				return
 			}

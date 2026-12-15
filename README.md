@@ -4,12 +4,13 @@ A native macOS app and command-line client to manage the Kindle for Mac library.
 
 ## what it does
 
-- **Toolbar:** Download [n], Remove [n] Downloads, Add [n] to Collection (future), Remove [n] from Collection (future), Mark [n] as Read (future), Mark [n] as Unread, Select All, Select None, and Select [n] in Kindle. Each count applies to the current table selection.
+- **Toolbar:** Download [n], Remove [n] Downloads, Add [n] to Collection (future), Remove [n] from Collection (future), Mark [n] as Read (future), Mark [n] as Unread, **Select** and **Unselect** menus, and Select [n] in Kindle. Each count applies to the current table selection. The Select and Unselect menus list All, None (Select only), Read, Unread, Downloaded, Cloud, and the Type and Collection submenus.
 - **Table:** ID, Title, Author, Series, Downloaded, Type, and Collections. Click a header to sort. Command-click or Shift-click to select rows.
 - **Queue drawer:** Pause Queue, Clear Queue, Clear [n] Actions, Select All, and Select None. Each queued action shows live progress, for example `Downloading 3/5 remaining books: id3, id4, id5`.
 - **Log window:** View > Show Log (Command-L) opens a window that streams the app log.
 - **CLI:** `kindle-macos-automator` talks to the running app over a local socket. It offers JSON output and a queue event stream.
 - **No default behaviour:** opening the app, refreshing the library, and quitting never touch the Kindle app. Only a queued action does. The queue lives in memory and clears on quit.
+- **Stay awake while running:** the app holds a display and system sleep assertion (`caffeinate -d -i` style) while it runs. Quitting the app releases it.
 
 Read [DESIGN.md](./DESIGN.md) for the architecture, the Kindle for Mac automation rules, and the decision record.
 

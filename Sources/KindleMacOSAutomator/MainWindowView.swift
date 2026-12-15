@@ -76,12 +76,8 @@ struct ToolbarBar: View {
 					model.enqueueFromSelection(.markUnread)
 				}
 				Separator()
-				BarButton(title: "Select All", enabled: !model.books.isEmpty, help: "Select every book in the table") {
-					model.selectAllBooks()
-				}
-				BarButton(title: "Select None", enabled: !model.selection.isEmpty, help: "Clear the table selection") {
-					model.selectNoneBooks()
-				}
+				SelectionMenuButton(mode: .select)
+				SelectionMenuButton(mode: .unselect)
 				BarButton(title: counts.selectInKindleButtonTitle, enabled: counts.selectInKindle > 0, help: "Select the selected books in the Kindle app") {
 					model.enqueueFromSelection(.selectInKindle)
 				}
@@ -90,6 +86,80 @@ struct ToolbarBar: View {
 			.padding(.vertical, 8)
 		}
 		.background(Color(nsColor: .windowBackgroundColor))
+	}
+}
+
+/// A Select or Unselect pull-down menu. Criteria cover state, type, and collection.
+struct SelectionMenuButton: View {
+	enum Mode {
+		case select
+		case unselect
+	}
+
+	let mode: Mode
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		Menu {
+			menuContent
+		} label: {
+			HStack(spacing: 4) {
+				Text(mode == .select ? "Select" : "Unselect")
+					.font(.system(size: 12, weight: .medium))
+				Image(systemName: "chevron.down")
+					.font(.system(size: 8, weight: .semibold))
+			}
+			.padding(.horizontal, 10)
+			.padding(.vertical, 5)
+			.background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055)))
+			.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+			.contentShape(RoundedRectangle(cornerRadius: 6))
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.opacity(model.books.isEmpty ? 0.42 : 1)
+		.disabled(model.books.isEmpty)
+		.help(mode == .select ? "Select books by state, type, or collection" : "Unselect books by state, type, or collection")
+		.accessibilityLabel(mode == .select ? "Select" : "Unselect")
+	}
+
+	@ViewBuilder private var menuContent: some View {
+		Button("All") { apply(.all) }
+		if mode == .select {
+			Button("None") { apply(.none) }
+		}
+		Divider()
+		Button("Read") { apply(.read) }
+		Button("Unread") { apply(.unread) }
+		Button("Downloaded") { apply(.downloaded) }
+		Button("Cloud") { apply(.cloud) }
+		Divider()
+		Menu("Type") {
+			if model.presentTypes.isEmpty {
+				Button("No Types") {}.disabled(true)
+			} else {
+				ForEach(model.presentTypes, id: \.self) { type in
+					Button(type.label) { apply(.type(type)) }
+				}
+			}
+		}
+		Menu("Collection") {
+			if model.collectionNames.isEmpty {
+				Button("No Collections") {}.disabled(true)
+			} else {
+				ForEach(model.collectionNames, id: \.self) { name in
+					Button(name) { apply(.collection(name)) }
+				}
+			}
+		}
+	}
+
+	private func apply(_ criterion: SelectionCriterion) {
+		switch mode {
+		case .select: model.select(criterion)
+		case .unselect: model.unselect(criterion)
+		}
 	}
 }
 

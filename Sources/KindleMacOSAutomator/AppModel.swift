@@ -242,12 +242,34 @@ struct PermissionSnapshot: Hashable {
 
 	// MARK: - table actions
 
-	func selectAllBooks() {
-		selection = Set(books.map(\.id))
+	/// Apply the Select menu criterion.
+	func select(_ criterion: SelectionCriterion) {
+		switch criterion {
+		case .none:
+			selection = []
+		case .all:
+			selection = Set(books.map(\.id))
+		default:
+			selection.formUnion(criterion.ids(in: books))
+		}
 	}
 
-	func selectNoneBooks() {
-		selection = []
+	/// Apply the Unselect menu criterion.
+	func unselect(_ criterion: SelectionCriterion) {
+		switch criterion {
+		case .all, .none:
+			selection = []
+		default:
+			selection.subtract(criterion.ids(in: books))
+		}
+	}
+
+	var collectionNames: [String] {
+		BookCatalog.collections(in: books)
+	}
+
+	var presentTypes: [BookType] {
+		BookCatalog.types(in: books)
 	}
 
 	func enqueueFromSelection(_ kind: ActionKind) {
@@ -468,6 +490,7 @@ struct PermissionSnapshot: Hashable {
 		server?.stop()
 		server = nil
 		engine.cancel()
+		PowerAssertion.shared.release()
 		appLog("shutdown")
 	}
 

@@ -104,3 +104,53 @@ public struct BookFilter: Codable, Hashable, Sendable {
 		books.filter(matches)
 	}
 }
+
+/// A criterion for the Select and Unselect menus.
+public enum SelectionCriterion: Hashable, Sendable {
+	case all
+	case none
+	case read
+	case unread
+	case downloaded
+	case cloud
+	case type(BookType)
+	case collection(String)
+
+	public func matches(_ book: Book) -> Bool {
+		switch self {
+		case .all: return true
+		case .none: return false
+		case .read: return !book.isUnread
+		case .unread: return book.isUnread
+		case .downloaded: return book.downloadState == .downloaded
+		case .cloud: return book.downloadState == .cloudOnly
+		case let .type(type): return book.type == type
+		case let .collection(name): return book.collections.contains(name)
+		}
+	}
+
+	public func ids(in books: [Book]) -> Set<String> {
+		Set(books.filter(matches).map(\.id))
+	}
+}
+
+/// Values derived from the library for the Select and Unselect submenus.
+public enum BookCatalog {
+	/// Collection names present in the library, sorted alphanumerically.
+	public static func collections(in books: [Book]) -> [String] {
+		var seen = Set<String>()
+		var names: [String] = []
+		for book in books {
+			for name in book.collections where seen.insert(name).inserted {
+				names.append(name)
+			}
+		}
+		return names.sorted { LibraryStore.alphanumericCompare($0, $1) == .orderedAscending }
+	}
+
+	/// Book types present in the library, in declared order.
+	public static func types(in books: [Book]) -> [BookType] {
+		let present = Set(books.map(\.type))
+		return BookType.allCases.filter { present.contains($0) }
+	}
+}
