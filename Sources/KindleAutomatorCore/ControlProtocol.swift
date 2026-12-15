@@ -105,6 +105,9 @@ public struct StatusPayload: Codable, Sendable {
 	public var accessibility: String
 	public var inputMonitoring: String
 	public var screenRecording: String
+	public var fullDiskAccess: String
+	/** Files and Folders access to the Kindle library folder: granted, denied, or unknown. */
+	public var libraryAccess: String
 	public var voiceEnabled: Bool
 	public var libraryError: String?
 	public var lastRefresh: Date?
@@ -120,6 +123,8 @@ public struct StatusPayload: Codable, Sendable {
 		accessibility: String,
 		inputMonitoring: String,
 		screenRecording: String,
+		fullDiskAccess: String,
+		libraryAccess: String,
 		voiceEnabled: Bool,
 		libraryError: String?,
 		lastRefresh: Date?,
@@ -134,6 +139,8 @@ public struct StatusPayload: Codable, Sendable {
 		self.accessibility = accessibility
 		self.inputMonitoring = inputMonitoring
 		self.screenRecording = screenRecording
+		self.fullDiskAccess = fullDiskAccess
+		self.libraryAccess = libraryAccess
 		self.voiceEnabled = voiceEnabled
 		self.libraryError = libraryError
 		self.lastRefresh = lastRefresh

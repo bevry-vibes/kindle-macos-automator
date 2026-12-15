@@ -236,12 +236,12 @@ public final class KindleDriver {
 		let source = CGEventSource(stateID: .hidSystemState)
 		if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: center, mouseButton: .left) {
 			move.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			move.post(tap: .cghidEventTap)
+			post(move)
 		}
 		usleep(40_000)
 		if let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 1, wheel1: amount, wheel2: 0, wheel3: 0) {
 			scroll.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			scroll.post(tap: .cghidEventTap)
+			post(scroll)
 		}
 		usleep(120_000)
 	}
@@ -331,16 +331,26 @@ public final class KindleDriver {
 
 	// MARK: - synthetic input
 
+	/// Post one synthetic event. When the app lacks broad post-event access, the event goes
+	/// to the Kindle process only, which matches the per-target Accessibility grant.
+	private func post(_ event: CGEvent) {
+		if CGPreflightPostEventAccess() {
+			event.post(tap: .cghidEventTap)
+		} else {
+			event.postToPid(kindlePID)
+		}
+	}
+
 	public func plainClick(_ point: CGPoint) {
 		let source = CGEventSource(stateID: .hidSystemState)
 		if let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left) {
 			down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			down.post(tap: .cghidEventTap)
+			post(down)
 		}
 		usleep(35_000)
 		if let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) {
 			up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			up.post(tap: .cghidEventTap)
+			post(up)
 		}
 		usleep(60_000)
 	}
@@ -350,25 +360,25 @@ public final class KindleDriver {
 		if let commandDown = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: true) {
 			commandDown.flags = .maskCommand
 			commandDown.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			commandDown.post(tap: .cghidEventTap)
+			post(commandDown)
 		}
 		usleep(25_000)
 		if let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left) {
 			down.flags = .maskCommand
 			down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			down.post(tap: .cghidEventTap)
+			post(down)
 		}
 		usleep(35_000)
 		if let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) {
 			up.flags = .maskCommand
 			up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			up.post(tap: .cghidEventTap)
+			post(up)
 		}
 		usleep(25_000)
 		if let commandUp = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: false) {
 			commandUp.flags = []
 			commandUp.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			commandUp.post(tap: .cghidEventTap)
+			post(commandUp)
 		}
 		usleep(20_000)
 	}
@@ -377,12 +387,12 @@ public final class KindleDriver {
 		let source = CGEventSource(stateID: .hidSystemState)
 		if let down = CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point, mouseButton: .right) {
 			down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			down.post(tap: .cghidEventTap)
+			post(down)
 		}
 		usleep(50_000)
 		if let up = CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: point, mouseButton: .right) {
 			up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			up.post(tap: .cghidEventTap)
+			post(up)
 		}
 		usleep(80_000)
 	}
@@ -392,13 +402,13 @@ public final class KindleDriver {
 		if let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true) {
 			down.flags = flags
 			down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			down.post(tap: .cghidEventTap)
+			post(down)
 		}
 		usleep(80_000)
 		if let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) {
 			up.flags = flags
 			up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMarker)
-			up.post(tap: .cghidEventTap)
+			post(up)
 		}
 	}
 
@@ -653,11 +663,150 @@ public final class KindleDriver {
 		return .absent(items)
 	}
 
+
+	// MARK: - per-item context menus (pure Accessibility)
+
+	/// The cell element in the current view for a content ID.
+	public func cellElement(asin: String) -> AXUIElement? {
+		let identifier = "Cell(asin:\(asin))"
+		return findElement(appElement, maxDepth: 14) { self.stringAttr($0, kAXIdentifierAttribute) == identifier }
+	}
+
+	/// Find a cell by scrolling the current grid from the top, one Accessibility page at a time.
+	public func findCellElement(asin: String) throws -> AXUIElement? {
+		if let cell = cellElement(asin: asin) { return cell }
+		guard let grid = findGrid() else { throw DriverError.libraryGridNotFound }
+		try scrollGridToTop(grid)
+		for _ in 0..<45 {
+			try checkAbort()
+			if let cell = cellElement(asin: asin) { return cell }
+			_ = AXUIElementPerformAction(grid, "AXScrollDownByPage" as CFString)
+			sleepInterruptible(0.35)
+		}
+		return cellElement(asin: asin)
+	}
+
+	/// The Cancel button of the open per-item context menu, when there is one.
+	public func contextMenuCloseButton() -> AXUIElement? {
+		findElement(appElement, maxDepth: 14) { self.stringAttr($0, kAXIdentifierAttribute) == "CancelBookSelectionAction" }
+	}
+
+	/// The labels of the open per-item context menu.
+	public func contextMenuLabels() -> [String] {
+		findElements(appElement, maxDepth: 14) { element in
+			let identifier = self.stringAttr(element, kAXIdentifierAttribute)
+			return self.stringAttr(element, kAXRoleAttribute) == kAXButtonRole as String
+				&& identifier.hasSuffix("Action")
+				&& identifier != "CancelBookSelectionAction"
+				&& self.actionNames(element).contains(kAXPressAction as String)
+		}.map { label(of: $0) }.filter { !$0.isEmpty }
+	}
+
+	/// A pressable item of the open per-item context menu that matches one of the exact labels.
+	public func contextMenuItem(labels: [String]) -> (element: AXUIElement, label: String)? {
+		let candidates = findElements(appElement, maxDepth: 14) { element in
+			let identifier = self.stringAttr(element, kAXIdentifierAttribute)
+			return self.stringAttr(element, kAXRoleAttribute) == kAXButtonRole as String
+				&& identifier.hasSuffix("Action")
+				&& identifier != "CancelBookSelectionAction"
+				&& labels.contains(self.label(of: element))
+				&& self.actionNames(element).contains(kAXPressAction as String)
+		}
+		for wanted in labels {
+			if let element = candidates.first(where: { self.label(of: $0) == wanted }) {
+				return (element, wanted)
+			}
+		}
+		return nil
+	}
+
+	/// Open the per-item context menu for one cell with AXShowMenu. Returns false when the cell is not in the grid.
+	public func openContextMenu(asin: String) throws -> Bool {
+		guard let found = try findCellElement(asin: asin) else { return false }
+		var cell = found
+		var opened = AXUIElementPerformAction(cell, "AXShowMenu" as CFString) == .success
+		Thread.sleep(forTimeInterval: 0.7)
+		let firstTryWorked = opened && (contextMenuCloseButton() != nil || !contextMenuLabels().isEmpty)
+		if !firstTryWorked {
+			// Bring the cell on screen with the Accessibility scroll action, then try again.
+			_ = AXUIElementPerformAction(cell, "AXScrollToVisible" as CFString)
+			Thread.sleep(forTimeInterval: 0.5)
+			if let fresh = cellElement(asin: asin) { cell = fresh }
+			opened = AXUIElementPerformAction(cell, "AXShowMenu" as CFString) == .success
+			Thread.sleep(forTimeInterval: 0.8)
+			_ = opened
+		}
+		return contextMenuCloseButton() != nil || !contextMenuLabels().isEmpty
+	}
+
+	/// Close the open per-item context menu, if any.
+	public func closeContextMenu() {
+		if let cancel = contextMenuCloseButton() {
+			_ = press(cancel)
+			Thread.sleep(forTimeInterval: 0.35)
+		}
+	}
+
+	/// Open a series view by pressing its series cell. Pure Accessibility.
+	public func openSeriesView(representativeASIN: String) throws {
+		try checkAbort()
+		guard let cell = try findCellElement(asin: representativeASIN) else {
+			throw DriverError.seriesViewNotOpened("Cell(asin:\(representativeASIN))")
+		}
+		appLog("open series view \(representativeASIN)")
+		_ = press(cell)
+		Thread.sleep(forTimeInterval: 1.2)
+		guard inSeriesView() else {
+			if readerOpen() {
+				closeReader()
+				throw DriverError.readerOpened
+			}
+			throw DriverError.seriesViewNotOpened("Cell(asin:\(representativeASIN))")
+		}
+	}
+
+	/// Return to the library from a series view with the Back button. Pure Accessibility.
+	public func leaveSeriesView() throws {
+		try checkAbort()
+		guard inSeriesView() else { return }
+		if let back = findElement(appElement, maxDepth: 12, predicate: { self.stringAttr($0, kAXIdentifierAttribute) == "OutOfBookNavigationBar.BackButton" }) {
+			_ = press(back)
+		}
+		Thread.sleep(forTimeInterval: 1.0)
+		guard !inSeriesView() else {
+			writeTree("series-back-failure.txt")
+			throw DriverError.stillInSeriesView
+		}
+	}
+
 	// MARK: - navigation
 
 	/// Return to the library view and clear every active selection.
+	/// Close the reader when a book is open, so the library grid comes back.
+	private func closeReader() {
+		for _ in 0..<2 {
+			guard readerOpen() else { return }
+			if let close = findElement(appElement, maxDepth: 14, predicate: { self.stringAttr($0, kAXIdentifierAttribute) == "Close Book" }) {
+				_ = press(close)
+				Thread.sleep(forTimeInterval: 0.9)
+			}
+			if readerOpen(), let reader = findElement(appElement, maxDepth: 14, predicate: { self.stringAttr($0, kAXIdentifierAttribute) == "ReaderView" }) {
+				_ = AXUIElementPerformAction(reader, "AXCancel" as CFString)
+				Thread.sleep(forTimeInterval: 0.9)
+			}
+			if readerOpen() {
+				key(53, flags: [])
+				Thread.sleep(forTimeInterval: 0.9)
+			}
+		}
+	}
+
 	public func resetToLibrary() throws {
 		closeActionsMenu()
+		if readerOpen() {
+			appLog("resetToLibrary: closing the open book")
+			closeReader()
+		}
 		key(53, flags: [])
 		Thread.sleep(forTimeInterval: 0.2)
 
@@ -680,7 +829,10 @@ public final class KindleDriver {
 				if findGrid() != nil { break }
 			}
 		}
-		guard findGrid() != nil else { throw DriverError.libraryGridNotFound }
+		guard findGrid() != nil else {
+			writeTree("grid-missing-tree.txt")
+			throw DriverError.libraryGridNotFound
+		}
 	}
 
 	private func pressCancelButton() {

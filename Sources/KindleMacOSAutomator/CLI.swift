@@ -266,9 +266,11 @@ enum CLI {
 	private static func printStatus(_ status: StatusPayload) {
 		emit("Version: \(status.version) (pid \(status.pid))\(status.background ? " · background" : "")")
 		emit("Kindle for Mac: \(status.kindleRunning ? "running" : "not running")")
-		emit("Accessibility: \(status.accessibility)")
+		emit("Accessibility (Kindle for Mac): \(status.accessibility)")
 		emit("Input Monitoring: \(status.inputMonitoring)")
 		emit("Screen Recording: \(status.screenRecording)")
+		emit("Full Disk Access: \(status.fullDiskAccess)")
+		emit("Library access (Files & Folders): \(status.libraryAccess)")
 		emit("Voice: \(status.voiceEnabled ? "on" : "off")")
 		if let error = status.libraryError {
 			emit("Library error: \(error)")

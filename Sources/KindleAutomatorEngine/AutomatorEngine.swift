@@ -43,7 +43,41 @@ public struct EngineSettings: Sendable {
 	}
 }
 
+/// Mutable state for one run. A reference type avoids overlapping access to an inout value.
+private final class ActionRun: @unchecked Sendable {
+	var action: QueuedAction
+	private let onUpdate: @Sendable (QueuedAction) -> Void
+
+	init(action: QueuedAction, onUpdate: @escaping @Sendable (QueuedAction) -> Void) {
+		self.action = action
+		self.onUpdate = onUpdate
+	}
+
+	func report() {
+		onUpdate(action)
+	}
+
+	func failAllRemaining(_ message: String? = nil) {
+		for id in action.remainingIDs {
+			action.setResult(BookResult(.failed, message), for: id)
+		}
+	}
+
+	func cancelAllRemaining(_ message: String) {
+		for id in action.remainingIDs {
+			action.setResult(BookResult(.cancelled, "Aborted"), for: id)
+		}
+		action.message = message
+	}
+}
+
 /// Runs one queued action against the Kindle for Mac app.
+///
+/// The engine uses Accessibility only. On macOS 27.3 the app holds per-target
+/// Accessibility for Kindle, which allows Accessibility requests and menu
+/// actions on Kindle but no synthetic input events. Download, Remove Download,
+/// and Mark as Unread therefore use each book's context menu. Select in Kindle
+/// needs synthetic clicks and runs only when input-event access is present.
 ///
 /// Call `perform` from one background thread at a time. `cancel` is safe from
 /// any thread, including the Escape event tap.
@@ -90,26 +124,11 @@ public final class AutomatorEngine: @unchecked Sendable {
 		activeDriver = nil
 		lock.unlock()
 
-		var action = initialAction
-		action.status = .running
-		action.startedAt = action.startedAt ?? Date()
-		action.finishedAt = nil
-		action.message = nil
-
-		func report() {
-			onUpdate(action)
-		}
-		func failAllRemaining(_ message: String? = nil) {
-			for id in action.remainingIDs {
-				action.setResult(BookResult(.failed, message), for: id)
-			}
-		}
-		func cancelAllRemaining(_ message: String) {
-			for id in action.remainingIDs {
-				action.setResult(BookResult(.cancelled, "Aborted"), for: id)
-			}
-			action.message = message
-		}
+		let run = ActionRun(action: initialAction, onUpdate: onUpdate)
+		run.action.status = .running
+		run.action.startedAt = run.action.startedAt ?? Date()
+		run.action.finishedAt = nil
+		run.action.message = nil
 
 		do {
 			let driver = try prepareDriver()
@@ -117,43 +136,43 @@ public final class AutomatorEngine: @unchecked Sendable {
 			defer { attach(nil) }
 
 			let store = LibraryStore(databaseURL: settings.databaseURL)
-			switch action.kind {
+			switch run.action.kind {
 			case .download:
-				try performDownload(driver: driver, store: store, action: &action, report: report)
+				try performDownload(driver: driver, store: store, run: run)
 			case .removeDownload:
-				try performRemoveDownload(driver: driver, store: store, action: &action, report: report)
+				try performRemoveDownload(driver: driver, store: store, run: run)
 			case .markUnread:
-				try performMarkUnread(driver: driver, store: store, action: &action, report: report)
+				try performMarkUnread(driver: driver, store: store, run: run)
 			case .selectInKindle:
-				try performSelectInKindle(driver: driver, store: store, action: &action, report: report)
+				try performSelectInKindle(driver: driver, store: store, run: run)
 			}
 			if isCancelled || driver.isAborted {
-				cancelAllRemaining("Stopped by Escape.")
+				run.cancelAllRemaining("Stopped by Escape.")
 			} else {
-				failAllRemaining("No result")
+				run.failAllRemaining("No result")
 			}
 		} catch {
 			if isCancelled || (error as? DriverError).map({ if case .aborted = $0 { return true }; return false }) == true {
-				cancelAllRemaining("Stopped by Escape.")
+				run.cancelAllRemaining("Stopped by Escape.")
 			} else {
 				let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
 				appLog("action stopped: \(message)")
-				failAllRemaining(nil)
-				action.message = message
+				run.failAllRemaining(nil)
+				run.action.message = message
 			}
 		}
 
-		action.finalize()
-		report()
-		return action
+		run.action.finalize()
+		run.report()
+		return run.action
 	}
 
 	// MARK: - setup
 
 	private func prepareDriver() throws -> KindleDriver {
-		guard MacosTCC.accessibility() == .granted else {
-			_ = MacosTCC.request(.accessibility)
-			throw EngineError.permission("Accessibility is not granted to Kindle macOS Automator. Allow it in System Settings, then run the action again.")
+		guard KindleAccess.accessibilityStatus() == .granted else {
+			_ = KindleAccess.requestAccessibility()
+			throw EngineError.permission("Accessibility to control Kindle for Mac is not granted to Kindle macOS Automator. Allow Kindle macOS Automator to control Kindle for Mac in System Settings, then run the action again.")
 		}
 		guard MacosTCC.inputMonitoring() == .granted else {
 			_ = MacosTCC.request(.inputMonitoring)
@@ -168,6 +187,7 @@ public final class AutomatorEngine: @unchecked Sendable {
 		app.activate(options: [.activateAllWindows])
 		Thread.sleep(forTimeInterval: 0.8)
 		let appElement = AXUIElementCreateApplication(app.processIdentifier)
+		appLog("access: postEvent=\(CGPreflightPostEventAccess()) targetAX=\(KindleAccess.accessibilityStatus()) inputMonitoring=\(MacosTCC.inputMonitoring())")
 		return KindleDriver(appElement: appElement, kindlePID: app.processIdentifier)
 	}
 
@@ -176,7 +196,6 @@ public final class AutomatorEngine: @unchecked Sendable {
 	private struct SeriesTask {
 		var cellASIN: String
 		var targetIDs: [String]
-		var discovered: Bool
 	}
 
 	private func snapshotMap(_ store: LibraryStore) -> [String: Book] {
@@ -197,77 +216,13 @@ public final class AutomatorEngine: @unchecked Sendable {
 				if let index = tasks.firstIndex(where: { $0.cellASIN == container.representativeID }) {
 					tasks[index].targetIDs.append(id)
 				} else {
-					tasks.append(SeriesTask(cellASIN: container.representativeID, targetIDs: [id], discovered: false))
+					tasks.append(SeriesTask(cellASIN: container.representativeID, targetIDs: [id]))
 				}
 			} else {
 				libraryTargets.append(id)
 			}
 		}
 		return (libraryTargets, tasks)
-	}
-
-	/// Select the active IDs in the library view and in every series view that holds them.
-	/// Press the Actions menu item in every view that selected at least one item.
-	@discardableResult
-	private func runSelection(
-		driver: KindleDriver,
-		activeIDs: [String],
-		containers: [SeriesContainer],
-		menuLabels: [String]?,
-		allowAudible: Bool,
-		onClick: (String) -> Void,
-		onMenu: ([String], MenuOutcome) -> Void
-	) throws -> (clicked: [String], missing: [String]) {
-		let (libraryTargets, initialTasks) = splitTargets(activeIDs, containers: containers)
-		var tasks = initialTasks
-		let knownRepresentatives = Set(containers.map(\.representativeID))
-		var clickedAll: [String] = []
-		var missingAll: [String] = []
-		var handled = Set<String>()
-
-		func pressIfNeeded(_ outcome: SelectionOutcome) throws {
-			missingAll.append(contentsOf: outcome.missing)
-			guard !outcome.clicked.isEmpty, let menuLabels else { return }
-			clickedAll.append(contentsOf: outcome.clicked)
-			let menu = try driver.pressActionMenuItem(labels: menuLabels, allowAudible: allowAudible)
-			onMenu(outcome.clicked, menu)
-		}
-
-		try driver.resetToLibrary()
-		if !libraryTargets.isEmpty {
-			let outcome = try driver.selectCells(targets: Set(libraryTargets), insideSeries: false, progress: onClick)
-			handled.formUnion(outcome.clicked)
-			handled.formUnion(outcome.missing)
-			try pressIfNeeded(outcome)
-			if menuLabels != nil {
-				// Series cells that the database does not know: try them for the unresolved targets.
-				let planned = Set(tasks.flatMap(\.targetIDs))
-				for (seriesASIN, _) in outcome.seriesCells where !knownRepresentatives.contains(seriesASIN) {
-					let unresolved = activeIDs.filter { !handled.contains($0) && !planned.contains($0) }
-					guard !unresolved.isEmpty else { break }
-					guard !tasks.contains(where: { $0.cellASIN == seriesASIN }) else { continue }
-					tasks.append(SeriesTask(cellASIN: seriesASIN, targetIDs: unresolved, discovered: true))
-				}
-			}
-		}
-
-		for task in tasks {
-			let targets = task.discovered
-				? activeIDs.filter { !handled.contains($0) }
-				: task.targetIDs.filter { !handled.contains($0) }
-			guard !targets.isEmpty else { continue }
-			try driver.checkAbort()
-			if driver.inSeriesView() { try driver.backFromSeries() }
-			try driver.resetToLibrary()
-			try driver.openSeries(cellASIN: task.cellASIN)
-			try driver.clearSelection(insideSeries: true)
-			let outcome = try driver.selectCells(targets: Set(targets), insideSeries: true, progress: onClick)
-			handled.formUnion(outcome.clicked)
-			handled.formUnion(outcome.missing)
-			try pressIfNeeded(outcome)
-			try driver.backFromSeries()
-		}
-		return (clickedAll, missingAll)
 	}
 
 	private func sleepWhileRunning(_ seconds: Double) {
@@ -278,106 +233,158 @@ public final class AutomatorEngine: @unchecked Sendable {
 		}
 	}
 
+	/// Visit every target cell once with its per-item context menu open.
+	///
+	/// Library cells come first. Series members are handled inside their series view.
+	/// The visit closure must either press a menu item or close the menu.
+	private func visitTargets(
+		driver: KindleDriver,
+		store: LibraryStore,
+		targets: [String],
+		onMissing: (String) -> Void,
+		visit: (String) throws -> Void
+	) throws {
+		let containers = multiContainers(store)
+		let (libraryTargets, tasks) = splitTargets(targets, containers: containers)
+		try driver.resetToLibrary()
+		if !libraryTargets.isEmpty {
+			for id in libraryTargets {
+				try driver.checkAbort()
+				if try driver.openContextMenu(asin: id) {
+					try visit(id)
+				} else {
+					onMissing(id)
+				}
+			}
+			driver.closeContextMenu()
+		}
+		for task in tasks {
+			try driver.checkAbort()
+			if driver.inSeriesView() { try driver.leaveSeriesView() }
+			try driver.resetToLibrary()
+			try driver.openSeriesView(representativeASIN: task.cellASIN)
+			for id in task.targetIDs {
+				try driver.checkAbort()
+				if try driver.openContextMenu(asin: id) {
+					try visit(id)
+				} else {
+					onMissing(id)
+				}
+			}
+			driver.closeContextMenu()
+			try driver.leaveSeriesView()
+		}
+	}
+
+	/// Press the first matching item of the open context menu. Exact labels only.
+	private func pressContextItem(driver: KindleDriver, labels: [String]) -> String? {
+		guard let item = driver.contextMenuItem(labels: labels) else { return nil }
+		guard driver.press(item.element) else { return nil }
+		Thread.sleep(forTimeInterval: 0.4)
+		driver.closeContextMenu()
+		return item.label
+	}
+
+	private func waitForState(store: LibraryStore, id: String, timeout: TimeInterval, predicate: (Book) -> Bool) -> Bool {
+		let deadline = Date().addingTimeInterval(timeout)
+		while Date() < deadline {
+			if isCancelled { return false }
+			if let book = snapshotMap(store)[id], predicate(book) { return true }
+			sleepWhileRunning(0.25)
+		}
+		return false
+	}
+
 	// MARK: - download
 
-	private func performDownload(driver: KindleDriver, store: LibraryStore, action: inout QueuedAction, report: () -> Void) throws {
+	private func performDownload(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
 		let snapshot = snapshotMap(store)
-		var clickTargets: [String] = []
+		var targetIDs: [String] = []
 		var waitingIDs = Set<String>()
-		for id in action.bookIDs where action.results[id] == nil {
+		for id in run.action.bookIDs where run.action.results[id] == nil {
 			if let book = snapshot[id] {
 				switch book.downloadState {
 				case .downloaded:
-					action.setResult(BookResult(.skipped, "Already downloaded"), for: id)
+					run.action.setResult(BookResult(.skipped, "Already downloaded"), for: id)
 				case .downloading:
 					waitingIDs.insert(id)
 				default:
-					clickTargets.append(id)
+					targetIDs.append(id)
 				}
 			} else {
-				clickTargets.append(id)
+				targetIDs.append(id)
 			}
 		}
-		report()
+		run.report()
 
-		if !clickTargets.isEmpty {
-			let containers = multiContainers(store)
-			let result = try runSelection(
-				driver: driver,
-				activeIDs: clickTargets,
-				containers: containers,
-				menuLabels: ["Download Selected", "Download"],
-				allowAudible: settings.allowAudible,
-				onClick: { _ in },
-				onMenu: { clicked, outcome in
-					switch outcome {
-					case let .pressed(label):
-						appLog("download item pressed: \(label)")
-						waitingIDs.formUnion(clicked)
-					case let .absent(items):
-						// The selection had no items that Kindle can download. Check the database once.
-						let refreshed = snapshotMap(store)
-						let reason = items.contains("Download with Audible")
-							? "Kindle offers only Download with Audible for this item"
-							: "Kindle offered no Download item for this selection"
-						for id in clicked {
-							if let book = refreshed[id], book.downloadState == .downloaded {
-								action.setResult(BookResult(.skipped, "Already downloaded"), for: id)
-							} else {
-								action.setResult(BookResult(.failed, reason), for: id)
-							}
-						}
-						report()
-					}
+		if !targetIDs.isEmpty {
+			try visitTargets(driver: driver, store: store, targets: targetIDs, onMissing: { id in
+				run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+				run.report()
+			}, visit: { id in
+				var pressed = pressContextItem(driver: driver, labels: ["Download", "Download Selected"])
+				if pressed == nil, settings.allowAudible {
+					pressed = pressContextItem(driver: driver, labels: ["Download with Audible"])
 				}
-			)
-			for id in result.missing {
-				action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
-			}
-			report()
+				if let pressed {
+					appLog("download item pressed for \(id): \(pressed)")
+					waitingIDs.insert(id)
+					return
+				}
+				let menu = driver.contextMenuLabels()
+				driver.closeContextMenu()
+				if let book = snapshotMap(store)[id], book.downloadState == .downloaded {
+					run.action.setResult(BookResult(.skipped, "Already downloaded"), for: id)
+				} else {
+					let detail = menu.isEmpty ? "no menu items" : menu.joined(separator: ", ")
+					run.action.setResult(BookResult(.failed, "Kindle offered no Download item (menu: \(detail))"), for: id)
+				}
+				run.report()
+			})
 		}
 
-		let pendingIDs = action.bookIDs.filter { waitingIDs.contains($0) && action.results[$0] == nil }
+		let pendingIDs = run.action.bookIDs.filter { waitingIDs.contains($0) && run.action.results[$0] == nil }
 		guard !pendingIDs.isEmpty else { return }
 		var remaining = Set(pendingIDs)
+		run.report()
 		var lastProgress = Date()
 		let overallDeadline = Date().addingTimeInterval(settings.downloadOverallTimeout)
 		while !remaining.isEmpty {
 			if isCancelled || driver.isAborted {
-				for id in action.bookIDs where remaining.contains(id) {
-					action.setResult(BookResult(.cancelled, "Aborted"), for: id)
+				for id in run.action.bookIDs where remaining.contains(id) {
+					run.action.setResult(BookResult(.cancelled, "Aborted"), for: id)
 				}
-				action.message = "Stopped by Escape."
-				report()
+				run.action.message = "Stopped by Escape."
+				run.report()
 				return
 			}
 			let refreshed = snapshotMap(store)
 			var progressed = false
-			for id in action.bookIDs where remaining.contains(id) {
+			for id in run.action.bookIDs where remaining.contains(id) {
 				if let book = refreshed[id], book.downloadState == .downloaded {
-					action.setResult(BookResult(.done), for: id)
+					run.action.setResult(BookResult(.done), for: id)
 					remaining.remove(id)
 					progressed = true
 				}
 			}
 			if progressed {
 				lastProgress = Date()
-				report()
+				run.report()
 			}
 			if remaining.isEmpty { break }
 			let now = Date()
 			if now > overallDeadline {
-				for id in action.bookIDs where remaining.contains(id) {
-					action.setResult(BookResult(.failed, "Timed out waiting for the download"), for: id)
+				for id in run.action.bookIDs where remaining.contains(id) {
+					run.action.setResult(BookResult(.failed, "Timed out waiting for the download"), for: id)
 				}
-				report()
+				run.report()
 				break
 			}
 			if now.timeIntervalSince(lastProgress) > settings.downloadStallTimeout {
-				for id in action.bookIDs where remaining.contains(id) {
-					action.setResult(BookResult(.failed, "Timed out waiting for Kindle to download"), for: id)
+				for id in run.action.bookIDs where remaining.contains(id) {
+					run.action.setResult(BookResult(.failed, "Timed out waiting for Kindle to download"), for: id)
 				}
-				report()
+				run.report()
 				break
 			}
 			sleepWhileRunning(0.5)
@@ -386,178 +393,114 @@ public final class AutomatorEngine: @unchecked Sendable {
 
 	// MARK: - remove download
 
-	private func performRemoveDownload(driver: KindleDriver, store: LibraryStore, action: inout QueuedAction, report: () -> Void) throws {
+	private func performRemoveDownload(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
 		let snapshot = snapshotMap(store)
-		var active: [String] = []
-		for id in action.bookIDs where action.results[id] == nil {
+		var targetIDs: [String] = []
+		for id in run.action.bookIDs where run.action.results[id] == nil {
 			if let book = snapshot[id], book.downloadState == .downloaded {
-				active.append(id)
+				targetIDs.append(id)
 			} else {
-				action.setResult(BookResult(.skipped, "Not downloaded"), for: id)
+				run.action.setResult(BookResult(.skipped, "Not downloaded"), for: id)
 			}
 		}
-		report()
-		guard !active.isEmpty else { return }
+		run.report()
+		guard !targetIDs.isEmpty else { return }
 
-		var pressedIDs: [String] = []
-		let containers = multiContainers(store)
-		let result = try runSelection(
-			driver: driver,
-			activeIDs: active,
-			containers: containers,
-			menuLabels: ["Remove Download", "Remove Downloads", "Remove Selected Downloads"],
-			allowAudible: false,
-			onClick: { _ in },
-			onMenu: { clicked, outcome in
-				switch outcome {
-				case let .pressed(label):
-					appLog("remove-download item pressed: \(label)")
-					pressedIDs.append(contentsOf: clicked)
-				case let .absent(items):
-					let reason = "Kindle offered no Remove Download item (menu: \(items.joined(separator: ", ")))"
-					for id in clicked {
-						action.setResult(BookResult(.failed, reason), for: id)
-					}
-					report()
-				}
-			}
-		)
-		for id in result.missing {
-			action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
-		}
-		report()
-		guard !pressedIDs.isEmpty else { return }
-
-		var remaining = Set(pressedIDs.filter { action.results[$0] == nil })
-		let deadline = Date().addingTimeInterval(settings.stateChangeTimeout)
-		while !remaining.isEmpty {
-			if isCancelled || driver.isAborted {
-				for id in action.bookIDs where remaining.contains(id) {
-					action.setResult(BookResult(.cancelled, "Aborted"), for: id)
-				}
-				action.message = "Stopped by Escape."
-				report()
+		try visitTargets(driver: driver, store: store, targets: targetIDs, onMissing: { id in
+			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+			run.report()
+		}, visit: { id in
+			guard let pressed = pressContextItem(driver: driver, labels: ["Remove Download"]) else {
+				let menu = driver.contextMenuLabels()
+				driver.closeContextMenu()
+				let detail = menu.isEmpty ? "no menu items" : menu.joined(separator: ", ")
+				run.action.setResult(BookResult(.failed, "Kindle offered no Remove Download item (menu: \(detail))"), for: id)
+				run.report()
 				return
 			}
-			let refreshed = snapshotMap(store)
-			var progressed = false
-			for id in action.bookIDs where remaining.contains(id) {
-				if let book = refreshed[id], book.downloadState == .cloudOnly {
-					action.setResult(BookResult(.done), for: id)
-					remaining.remove(id)
-					progressed = true
-				}
+			appLog("remove-download item pressed for \(id): \(pressed)")
+			let changed = waitForState(store: store, id: id, timeout: settings.stateChangeTimeout) { $0.downloadState == .cloudOnly }
+			try driver.checkAbort()
+			if changed {
+				run.action.setResult(BookResult(.done), for: id)
+			} else {
+				run.action.setResult(BookResult(.failed, "Kindle did not remove the download"), for: id)
 			}
-			if progressed { report() }
-			if remaining.isEmpty { break }
-			if Date() > deadline {
-				for id in action.bookIDs where remaining.contains(id) {
-					action.setResult(BookResult(.failed, "Kindle did not remove the download"), for: id)
-				}
-				report()
-				break
-			}
-			sleepWhileRunning(0.25)
-		}
+			run.report()
+		})
 	}
 
 	// MARK: - mark unread
 
-	private func performMarkUnread(driver: KindleDriver, store: LibraryStore, action: inout QueuedAction, report: () -> Void) throws {
+	private func performMarkUnread(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
 		let snapshot = snapshotMap(store)
-		var active: [String] = []
-		for id in action.bookIDs where action.results[id] == nil {
+		var targetIDs: [String] = []
+		for id in run.action.bookIDs where run.action.results[id] == nil {
 			if let book = snapshot[id], book.isUnread {
-				action.setResult(BookResult(.skipped, "Already unread"), for: id)
+				run.action.setResult(BookResult(.skipped, "Already unread"), for: id)
 			} else {
-				active.append(id)
+				targetIDs.append(id)
 			}
 		}
-		report()
-		guard !active.isEmpty else { return }
+		run.report()
+		guard !targetIDs.isEmpty else { return }
 
-		var pressedIDs: [String] = []
-		let containers = multiContainers(store)
-		let result = try runSelection(
-			driver: driver,
-			activeIDs: active,
-			containers: containers,
-			menuLabels: ["Mark as Unread"],
-			allowAudible: false,
-			onClick: { _ in },
-			onMenu: { clicked, outcome in
-				switch outcome {
-				case let .pressed(label):
-					appLog("mark-unread item pressed: \(label)")
-					pressedIDs.append(contentsOf: clicked)
-				case let .absent(items):
-					let reason = "Kindle offered no Mark as Unread item (menu: \(items.joined(separator: ", ")))"
-					for id in clicked {
-						action.setResult(BookResult(.failed, reason), for: id)
-					}
-					report()
-				}
+		try visitTargets(driver: driver, store: store, targets: targetIDs, onMissing: { id in
+			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+			run.report()
+		}, visit: { id in
+			guard let pressed = pressContextItem(driver: driver, labels: ["Mark as Unread"]) else {
+				let menu = driver.contextMenuLabels()
+				driver.closeContextMenu()
+				let detail = menu.isEmpty ? "no menu items" : menu.joined(separator: ", ")
+				run.action.setResult(BookResult(.failed, "Kindle offered no Mark as Unread item (menu: \(detail))"), for: id)
+				run.report()
+				return
 			}
-		)
-		for id in result.missing {
-			action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
-		}
-		report()
-		guard !pressedIDs.isEmpty else { return }
-
-		// Give the local database a moment to record the unread flag, then accept the press.
-		var remaining = Set(pressedIDs.filter { action.results[$0] == nil })
-		let deadline = Date().addingTimeInterval(min(settings.stateChangeTimeout, 5))
-		var confirmed = Set<String>()
-		while !remaining.isEmpty && Date() < deadline && !isCancelled {
-			let refreshed = snapshotMap(store)
-			for id in remaining {
-				if let book = refreshed[id], book.isUnread == true {
-					confirmed.insert(id)
-				}
-			}
-			remaining.subtract(confirmed)
-			if !remaining.isEmpty { sleepWhileRunning(0.25) }
-		}
-		for id in pressedIDs where action.results[id] == nil {
-			if !confirmed.contains(id) {
+			appLog("mark-unread item pressed for \(id): \(pressed)")
+			let confirmed = waitForState(store: store, id: id, timeout: min(settings.stateChangeTimeout, 6)) { $0.isUnread }
+			try driver.checkAbort()
+			if !confirmed {
 				appLog("mark-unread: local database has not shown the unread flag for \(id) yet")
 			}
-			action.setResult(BookResult(.done), for: id)
-		}
-		report()
+			run.action.setResult(BookResult(.done), for: id)
+			run.report()
+		})
 	}
 
 	// MARK: - select in kindle
 
-	private func performSelectInKindle(driver: KindleDriver, store: LibraryStore, action: inout QueuedAction, report: () -> Void) throws {
-		let active = action.bookIDs.filter { action.results[$0] == nil }
+	private func performSelectInKindle(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
+		let active = run.action.bookIDs.filter { run.action.results[$0] == nil }
 		guard !active.isEmpty else { return }
+		guard CGPreflightPostEventAccess() else {
+			throw EngineError.permission("Selecting cells in Kindle needs input-event access, which macOS 27.3 grants only with System & App Protection Override. With Kindle-only access, Kindle macOS Automator can run book menu actions but cannot click cells to select them.")
+		}
 		let containers = multiContainers(store)
 		let (libraryTargets, tasks) = splitTargets(active, containers: containers)
 
 		func markDone(_ id: String) {
-			guard action.results[id] == nil else { return }
-			action.setResult(BookResult(.done), for: id)
-			report()
+			guard run.action.results[id] == nil else { return }
+			run.action.setResult(BookResult(.done), for: id)
+			run.report()
 		}
 
 		if !libraryTargets.isEmpty {
 			if !tasks.isEmpty {
-				// Kindle keeps a selection in one view at a time. The library selection stays visible.
 				for task in tasks {
 					for id in task.targetIDs {
-						action.setResult(BookResult(.skipped, "Kindle keeps a selection in one view at a time"), for: id)
+						run.action.setResult(BookResult(.skipped, "Kindle keeps a selection in one view at a time"), for: id)
 					}
 				}
-				report()
+				run.report()
 			}
 			try driver.resetToLibrary()
+			try driver.clearSelection(insideSeries: false)
 			let outcome = try driver.selectCells(targets: Set(libraryTargets), insideSeries: false, progress: markDone)
 			for id in outcome.missing {
-				action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+				run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
 			}
-			report()
+			run.report()
 			return
 		}
 
@@ -565,20 +508,19 @@ public final class AutomatorEngine: @unchecked Sendable {
 		if tasks.count > 1 {
 			for task in tasks.dropLast() {
 				for id in task.targetIDs {
-					action.setResult(BookResult(.skipped, "Kindle keeps a selection in one view at a time"), for: id)
+					run.action.setResult(BookResult(.skipped, "Kindle keeps a selection in one view at a time"), for: id)
 				}
 			}
-			report()
+			run.report()
 		}
-		// Leave the series view open with the selection active.
-		if driver.inSeriesView() { try driver.backFromSeries() }
+		if driver.inSeriesView() { try driver.leaveSeriesView() }
 		try driver.resetToLibrary()
-		try driver.openSeries(cellASIN: lastTask.cellASIN)
+		try driver.openSeriesView(representativeASIN: lastTask.cellASIN)
 		try driver.clearSelection(insideSeries: true)
 		let outcome = try driver.selectCells(targets: Set(lastTask.targetIDs), insideSeries: true, progress: markDone)
 		for id in outcome.missing {
-			action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
 		}
-		report()
+		run.report()
 	}
 }

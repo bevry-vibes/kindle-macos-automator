@@ -17,7 +17,9 @@ struct MainWindowView: View {
 				Divider()
 			}
 			if let error = model.libraryError {
-				BannerView(text: error, tint: .red, actionTitle: nil) {}
+				BannerView(text: error, tint: .red, actionTitle: "Open Files & Folders") {
+				AppModel.openFilesAndFoldersSettings()
+			}
 				Divider()
 			}
 			BookTableView()
@@ -37,7 +39,7 @@ struct MainWindowView: View {
 
 	private var permissionBanner: String? {
 		var missing: [String] = []
-		if !model.permissions.accessibilityGranted { missing.append("Accessibility") }
+		if !model.permissions.accessibilityGranted { missing.append("Accessibility to control Kindle for Mac") }
 		if !model.permissions.inputMonitoringGranted { missing.append("Input Monitoring") }
 		var parts: [String] = []
 		if !missing.isEmpty {

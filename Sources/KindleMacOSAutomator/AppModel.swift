@@ -10,9 +10,11 @@ struct PermissionSnapshot: Hashable {
 	var accessibility: String = "unknown"
 	var inputMonitoring: String = "unknown"
 	var screenRecording: String = "unknown"
+	var fullDiskAccess: String = "unknown"
 
 	var accessibilityGranted: Bool { accessibility == TCCStatus.granted.rawValue }
 	var inputMonitoringGranted: Bool { inputMonitoring == TCCStatus.granted.rawValue }
+	var fullDiskAccessGranted: Bool { fullDiskAccess == TCCStatus.granted.rawValue }
 }
 
 /// The single source of truth for the GUI and the control socket.
@@ -22,6 +24,8 @@ struct PermissionSnapshot: Hashable {
 	// Library
 	var books: [Book] = []
 	var libraryError: String?
+	/** granted, denied, or unknown: whether Files and Folders access to the Kindle container works. */
+	var libraryAccess: String = "unknown"
 	var lastRefresh: Date?
 	var isRefreshing = false
 
@@ -99,6 +103,11 @@ struct PermissionSnapshot: Hashable {
 		LibraryCounts(books: books)
 	}
 
+	/// True when every permission the app needs is granted.
+	var permissionsComplete: Bool {
+		permissions.accessibilityGranted && permissions.inputMonitoringGranted && libraryAccess == "granted"
+	}
+
 	// MARK: - periodic work
 
 	private func startTicking() {
@@ -112,29 +121,57 @@ struct PermissionSnapshot: Hashable {
 
 	private func tick() {
 		refreshPermissions()
-		if isWorking {
+		// Retry the library while it is not granted or has an error, so a new Files & Folders grant is picked up without a click.
+		if isWorking || libraryAccess != "granted" || libraryError != nil {
 			refreshLibrary()
 		}
 	}
 
 	func refreshPermissions() {
 		permissions = PermissionSnapshot(
-			accessibility: MacosTCC.status(.accessibility).rawValue,
+			accessibility: KindleAccess.accessibilityStatus().rawValue,
 			inputMonitoring: MacosTCC.status(.inputMonitoring).rawValue,
-			screenRecording: MacosTCC.status(.screenCapture).rawValue
+			screenRecording: MacosTCC.status(.screenCapture).rawValue,
+		fullDiskAccess: MacosTCC.status(.fullDiskAccess).rawValue
 		)
 		kindleRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.kindleBundleIdentifier).isEmpty
 	}
 
 	func requestPermissions() {
-		if MacosTCC.status(.accessibility) != .granted {
-			_ = MacosTCC.request(.accessibility)
-		}
-		if MacosTCC.status(.inputMonitoring) != .granted {
+		// Open the help window first, then the pane for the first missing permission.
+		WindowCoordinator.shared.showPermissionsHelpWindow()
+		if libraryAccess != "granted" {
+			AppModel.openFilesAndFoldersSettings()
+		} else if KindleAccess.accessibilityStatus() != .granted {
+			// Ask macOS for the prompt where a prompt is available, then open the pane.
+			_ = KindleAccess.requestAccessibility()
+			AppModel.openAccessibilitySettings()
+		} else if MacosTCC.status(.inputMonitoring) != .granted {
 			_ = MacosTCC.request(.inputMonitoring)
+			AppModel.openInputMonitoringSettings()
+		} else {
+			AppModel.openFilesAndFoldersSettings()
 		}
 		refreshPermissions()
-		appLog("permission request: accessibility=\(permissions.accessibility) inputMonitoring=\(permissions.inputMonitoring)")
+		appLog("permission request: accessibility=\(permissions.accessibility) inputMonitoring=\(permissions.inputMonitoring) libraryAccess=\(libraryAccess)")
+	}
+
+	static func openAccessibilitySettings() {
+		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
+			NSWorkspace.shared.open(url)
+		}
+	}
+
+	static func openInputMonitoringSettings() {
+		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ListenEvent") {
+			NSWorkspace.shared.open(url)
+		}
+	}
+
+	static func openFilesAndFoldersSettings() {
+		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders") {
+			NSWorkspace.shared.open(url)
+		}
 	}
 
 	// MARK: - library
@@ -174,9 +211,17 @@ struct PermissionSnapshot: Hashable {
 			selection.formIntersection(ids)
 			self.books = books
 			libraryError = nil
+			libraryAccess = "granted"
 			lastRefresh = Date()
 		case let .failure(error):
-			let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+			let raw = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+			let message: String
+			if (error as? LibraryStoreError)?.accessDenied == true {
+				libraryAccess = "denied"
+				message = "Files & Folders access is needed for the Kindle library folder. In System Settings > Privacy & Security > Files & Folders, turn on Kindle macOS Automator for the Kindle container folder (or add \(LibraryStore.defaultDatabaseURL.deletingLastPathComponent().path)), then press Refresh Library. (\(raw))"
+			} else {
+				message = raw
+			}
 			if libraryError != message {
 				appLog("library refresh failed: \(message)")
 			}
@@ -440,6 +485,8 @@ struct PermissionSnapshot: Hashable {
 			accessibility: permissions.accessibility,
 			inputMonitoring: permissions.inputMonitoring,
 			screenRecording: permissions.screenRecording,
+			fullDiskAccess: MacosTCC.status(.fullDiskAccess).rawValue,
+			libraryAccess: libraryAccess,
 			voiceEnabled: voiceEnabled,
 			libraryError: libraryError,
 			lastRefresh: lastRefresh,

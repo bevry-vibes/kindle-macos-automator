@@ -1,5 +1,5 @@
 {
-  "originHash" : "496b7df4438523b9f8d56e0f84453e19a941a2aec2351fb46d631ce18634e655",
+  "originHash" : "ee5a288f6522335fa23d801441d3e8b1ebabc1465870890848a909014b868e5e",
   "pins" : [
     {
       "identity" : "macos-tcc",
@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/bevry-vibes/say-voice",
       "state" : {
-        "revision" : "44a3acab273435b8c7d85f9753f1788edf4ff98a"
+        "revision" : "8db07ca76ed657b6c8ad672d7d8843ccd10a61b5"
       }
     }
   ],

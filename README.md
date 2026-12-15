@@ -35,14 +35,17 @@ swift test
 
 ## permissions
 
-Kindle macOS Automator needs two permissions for itself:
+Kindle macOS Automator needs three permissions for itself:
 
-- **Accessibility** reads and controls the Kindle for Mac window.
+- **Files & Folders** access to the Kindle for Mac app data container. The library database lives at `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected/BookData.sqlite`. On macOS 27, access to another app's container is denied by default and macOS does not ask the user. Open System Settings > Privacy & Security > Files & Folders, select Kindle macOS Automator, and turn on the Kindle container. If the folder is not listed, add `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected` (or its parent `~/Library/Containers/com.amazon.Lassen/Data/Library`) with the Add Folder button. Full Disk Access also works, but it gives more access than the app needs.
+- **Accessibility for Kindle for Mac only** lets the app read the Kindle window and use its book menus. macOS 27.3 grants accessibility per target app. In the Choose Apps sheet, click +, select Kindle (Amazon Kindle.app), and set access to **At Any Time**. Do not pick **Override System Protections**. With Ask First, macOS asks again with a temporary Allow Until Tomorrow prompt. macOS does not prefill the app list for this app. The Permission Steps window shows these steps and opens the right pane.
+
+With Kindle-only access, macOS blocks synthetic clicks. **Select in Kindle** therefore cannot click cells and reports that it needs input-event access (System & App Protection Override). **Download**, **Remove Download**, and **Mark as Unread** use each book's own menu through Accessibility and work with Kindle-only access.
 - **Input Monitoring** lets the Escape key stop an active action.
 
 **Screen Recording** is optional and is used only for failure screenshots in the diagnostics folder.
 
-Never grant these permissions to Terminal, Ghostty, OpenCode, or another harness. Open the app from `~/Applications`, then use **Request Permissions** in the banner, or add the app in System Settings > Privacy & Security. A rebuild keeps the grants because the app uses the same signing identity and bundle identifier.
+Never grant these permissions to Terminal, Ghostty, OpenCode, or another harness. Open the app from `~/Applications`, then use **Request Permissions** in the banner, or add the app in System Settings > Privacy & Security. The banner button opens the Permission Steps help window beside System Settings and the pane for the first missing permission. The help window lists the steps for each permission, updates as you grant them, and closes itself when all three are on. Grants are detected by polling, so you do not need to relaunch the app. A rebuild keeps the grants because the app uses the same signing identity and bundle identifier. A temporary Ask First grant can lapse when the target app restarts or the screen locks; use At Any Time to keep it.
 
 ## GUI
 

@@ -4,7 +4,14 @@ import SQLite3
 /// An error while reading the Kindle library database.
 public struct LibraryStoreError: Error, LocalizedError, Sendable {
 	public var message: String
-	public init(_ message: String) { self.message = message }
+	/// True when macOS denied access to the Kindle container. The user must grant Files and Folders access.
+	public var accessDenied: Bool
+
+	public init(_ message: String, accessDenied: Bool = false) {
+		self.message = message
+		self.accessDenied = accessDenied
+	}
+
 	public var errorDescription: String? { message }
 }
 
@@ -296,16 +303,16 @@ public final class LibraryStore: @unchecked Sendable {
 	// MARK: - sqlite helpers
 
 	private func openDatabase() throws -> OpaquePointer {
-		guard FileManager.default.isReadableFile(atPath: databaseURL.path) else {
-			throw LibraryStoreError("The Kindle library database is not readable at \(databaseURL.path). Open Kindle for Mac and try again.")
-		}
+		// Open the database directly. Do not check access with a separate call first:
+		// macOS asks for App Data access when the process opens the file.
 		var db: OpaquePointer?
 		let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
 		let result = sqlite3_open_v2(databaseURL.path, &db, flags, nil)
 		guard result == SQLITE_OK, let db else {
 			let message = db.map { lastError($0) } ?? "SQLite error \(result)"
 			if let db { sqlite3_close(db) }
-			throw LibraryStoreError("Could not open the Kindle library database: \(message)")
+			let denied = result == SQLITE_AUTH || message.lowercased().contains("authorization denied")
+		throw LibraryStoreError("Could not open the Kindle library database at \(databaseURL.path): \(message).", accessDenied: denied)
 		}
 		return db
 	}

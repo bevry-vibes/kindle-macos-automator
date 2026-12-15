@@ -11,7 +11,7 @@ let package = Package(
 	],
 	dependencies: [
 		.package(url: "https://github.com/bevry-vibes/macos-tcc", from: "0.1.2"),
-		.package(url: "https://github.com/bevry-vibes/say-voice", revision: "44a3acab273435b8c7d85f9753f1788edf4ff98a"),
+		.package(url: "https://github.com/bevry-vibes/say-voice", revision: "8db07ca76ed657b6c8ad672d7d8843ccd10a61b5"),
 	],
 	targets: [
 		.target(
