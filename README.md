@@ -4,7 +4,10 @@ A native macOS app and command-line client to manage the Kindle for Mac library.
 
 ## what it does
 
-- **Toolbar:** Download [n], Remove [n] Downloads, Add [n] to Collection (future), Remove [n] from Collection (future), Mark [n] as Read (future), Mark [n] as Unread, **Select** and **Unselect** menus, and Select [n] in Kindle. Each count applies to the current table selection. The Select and Unselect menus list All, None (Select only), Read, Unread, Downloaded, Cloud, and the Type and Collection submenus.
+- **Toolbar:** Download [n], Remove [n] Downloads, Add [n] to Collection, Remove [n] from Collection, Create Collection, Remove Collection, Mark [n] as Read (future), Mark [n] as Unread, **Select**, **Only**, and **Unselect** menus, and Select [n] in Kindle. Each count applies to the current table selection. The Select, Only, and Unselect menus list All, Read, Unread, Downloaded, Cloud, and the Type and Collection submenus; Select also lists None.
+- **Select, Only, Unselect:** Select adds matching books to the selection, Only replaces the selection with the matching books, and Unselect removes matching books from the selection.
+- **Collections:** Add to Collection and Remove from Collection open a menu of every collection with the applicable count. Each item queues the change, and the engine toggles the book through Kindle's Add to Collection sheet, confirming every change in the library database. Create Collection offers Create Empty Collection and Create from Selection with a name prompt. Remove Collection lists every collection and asks for confirmation before deleting it. Existing collections are never touched unless you queue an action for them.
+- **Automated reading collections:** View > Maintain Reading Collections (Unread, Reading, Read, Finished) is one checkbox, off by default. When on, the app creates and updates those four collections to match Kindle's read flag and reading progress. Enabling it takes over any collection that already has one of those names, so check your collections first.
 - **Table:** ID, Title, Author, Series, Downloaded, Type, and Collections. Click a header to sort. Command-click or Shift-click to select rows.
 - **Queue drawer:** Pause Queue, Clear Queue, Clear [n] Actions, Select All, and Select None. Each queued action shows live progress, for example `Downloading 3/5 remaining books: id3, id4, id5`.
 - **Log window:** View > Show Log (Command-L) opens a window that streams the app log.
@@ -41,7 +44,7 @@ Kindle macOS Automator needs three permissions for itself:
 - **Files & Folders** access to the Kindle for Mac app data container. The library database lives at `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected/BookData.sqlite`. On macOS 27, access to another app's container is denied by default and macOS does not ask the user. Open System Settings > Privacy & Security > Files & Folders, select Kindle macOS Automator, and turn on the Kindle container. If the folder is not listed, add `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected` (or its parent `~/Library/Containers/com.amazon.Lassen/Data/Library`) with the Add Folder button. Full Disk Access also works, but it gives more access than the app needs.
 - **Accessibility for Kindle for Mac only** lets the app read the Kindle window and use its book menus. macOS 27.3 grants accessibility per target app. In the Choose Apps sheet, click +, select Kindle (Amazon Kindle.app), and set access to **At Any Time**. Do not pick **Override System Protections**. With Ask First, macOS asks again with a temporary Allow Until Tomorrow prompt. macOS does not prefill the app list for this app. The Permission Steps window shows these steps and opens the right pane.
 
-With Kindle-only access, macOS blocks synthetic clicks. **Select in Kindle** therefore cannot click cells and reports that it needs input-event access (System & App Protection Override). **Download**, **Remove Download**, and **Mark as Unread** use each book's own menu through Accessibility and work with Kindle-only access.
+With Kindle-only access, macOS blocks synthetic clicks. **Select in Kindle** therefore cannot click cells and reports that it needs input-event access (System & App Protection Override). **Download**, **Remove Download**, **Mark as Unread**, and the collection actions use each book's own menu and the library sidebar, all through Accessibility, so they work with Kindle-only access.
 - **Input Monitoring** lets the Escape key stop an active action.
 
 **Screen Recording** is optional and is used only for failure screenshots in the diagnostics folder.
@@ -56,7 +59,17 @@ Never grant these permissions to Terminal, Ghostty, OpenCode, or another harness
 4. Watch the table and the queue drawer. The Downloaded column updates as the Kindle app records each change.
 5. Press Escape to stop the active action. The queue pauses and pending actions stay queued.
 
-The Add to Collection, Remove from Collection, and Mark as Read buttons are visible placeholders for follow-up work. They stay disabled.
+Mark as Read is a visible placeholder for follow-up work. It stays disabled.
+
+### reading collections
+
+The View menu checkbox **Maintain Reading Collections (Unread, Reading, Read, Finished)** is off by default. When you turn it on, the app keeps those four collections in sync with the Kindle database:
+
+- Only full books join; samples, documents, dictionaries, and audio companions stay out.
+- **Unread** holds books with Kindle's unread flag set. **Read** holds books without it.
+- **Reading** holds books with reading progress above 0% and below 99%. **Finished** holds books at 99% or more.
+
+Unread and Read follow the read flag, while Reading and Finished follow reading progress, so a book can appear in one of each pair at the same time. The checkbox also takes over any existing collection with one of those names and adjusts its members to match the rule. Turn it off to stop maintenance and cancel any pending or running sync. The setting persists between launches.
 
 ## CLI
 
@@ -69,6 +82,11 @@ kindle-macos-automator enqueue download --not-downloaded --quiet
 kindle-macos-automator enqueue remove-download --id B000000001 --wait
 kindle-macos-automator enqueue mark-unread --id B000000001 --wait
 kindle-macos-automator enqueue select-in-kindle --id B000000001
+kindle-macos-automator enqueue add-to-collection --collection "Reading List" --id B000000001 --id B000000002 --wait
+kindle-macos-automator enqueue remove-from-collection --collection "Reading List" --id B000000001 --wait
+kindle-macos-automator enqueue create-collection --collection "New Shelf" --wait
+kindle-macos-automator enqueue create-collection --collection "Favorites" --id B000000001 --wait
+kindle-macos-automator enqueue remove-collection --collection "New Shelf" --wait
 kindle-macos-automator queue list
 kindle-macos-automator queue watch
 kindle-macos-automator queue pause
@@ -80,6 +98,7 @@ kindle-macos-automator quit
 ```
 
 - `enqueue` accepts `--id` (repeatable, commas allowed), `--not-downloaded` (download only), or `--stdin` (one ID per line). Add `--wait` to block until the action ends, `--timeout` to limit the wait, and `--quiet` to skip the spoken announcements.
+- Collection actions take `--collection <name>`. `add-to-collection` needs book IDs, `remove-from-collection` needs book IDs, `create-collection` creates an empty collection without IDs or adds the given books with them, and `remove-collection` deletes the named collection. Reading-collection maintenance runs only from the View menu checkbox.
 - Every command accepts `--json`.
 - `queue watch` prints a line for each action whose text changes. Add `--json` for newline-delimited `QueueEvent` objects.
 - When the app is not running, the CLI starts it in the background without a window or Dock icon. Use `kindle-macos-automator open` to show the window.

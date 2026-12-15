@@ -68,8 +68,10 @@ struct ToolbarBar: View {
 				BarButton(title: counts.removeDownloadButtonTitle, enabled: counts.removeDownload > 0, help: "Remove the download for the selected downloaded books") {
 					model.enqueueFromSelection(.removeDownload)
 				}
-				BarButton(title: counts.addToCollectionButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
-				BarButton(title: counts.removeFromCollectionButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
+				CollectionMembershipMenuButton(mode: .add)
+				CollectionMembershipMenuButton(mode: .remove)
+				CreateCollectionMenuButton()
+				RemoveCollectionMenuButton()
 				Separator()
 				BarButton(title: counts.markReadButtonTitle, enabled: false, help: "Not available yet: planned follow-up") {}
 				BarButton(title: counts.markUnreadButtonTitle, enabled: counts.markUnread > 0, help: "Mark the selected read books as unread") {
@@ -77,6 +79,7 @@ struct ToolbarBar: View {
 				}
 				Separator()
 				SelectionMenuButton(mode: .select)
+				SelectionMenuButton(mode: .only)
 				SelectionMenuButton(mode: .unselect)
 				BarButton(title: counts.selectInKindleButtonTitle, enabled: counts.selectInKindle > 0, help: "Select the selected books in the Kindle app") {
 					model.enqueueFromSelection(.selectInKindle)
@@ -89,39 +92,65 @@ struct ToolbarBar: View {
 	}
 }
 
-/// A Select or Unselect pull-down menu. Criteria cover state, type, and collection.
+/// Shared label for the toolbar pull-down menus.
+struct MenuLabel: View {
+	let text: String
+
+	var body: some View {
+		HStack(spacing: 4) {
+			Text(text)
+				.font(.system(size: 12, weight: .medium))
+			Image(systemName: "chevron.down")
+				.font(.system(size: 8, weight: .semibold))
+		}
+		.padding(.horizontal, 10)
+		.padding(.vertical, 5)
+		.background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055)))
+		.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12), lineWidth: 1))
+		.contentShape(RoundedRectangle(cornerRadius: 6))
+	}
+}
+
+/// A Select, Only, or Unselect pull-down menu. Criteria cover state, type, and collection.
 struct SelectionMenuButton: View {
 	enum Mode {
 		case select
+		case only
 		case unselect
 	}
 
 	let mode: Mode
 	@Environment(AppModel.self) private var model
 
+	private var title: String {
+		switch mode {
+		case .select: return "Select"
+		case .only: return "Only"
+		case .unselect: return "Unselect"
+		}
+	}
+
+	private var help: String {
+		switch mode {
+		case .select: return "Add matching books to the selection"
+		case .only: return "Select only matching books"
+		case .unselect: return "Remove matching books from the selection"
+		}
+	}
+
 	var body: some View {
 		Menu {
 			menuContent
 		} label: {
-			HStack(spacing: 4) {
-				Text(mode == .select ? "Select" : "Unselect")
-					.font(.system(size: 12, weight: .medium))
-				Image(systemName: "chevron.down")
-					.font(.system(size: 8, weight: .semibold))
-			}
-			.padding(.horizontal, 10)
-			.padding(.vertical, 5)
-			.background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.055)))
-			.overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.12), lineWidth: 1))
-			.contentShape(RoundedRectangle(cornerRadius: 6))
+			MenuLabel(text: title)
 		}
 		.menuStyle(.borderlessButton)
 		.menuIndicator(.hidden)
 		.fixedSize()
 		.opacity(model.books.isEmpty ? 0.42 : 1)
 		.disabled(model.books.isEmpty)
-		.help(mode == .select ? "Select books by state, type, or collection" : "Unselect books by state, type, or collection")
-		.accessibilityLabel(mode == .select ? "Select" : "Unselect")
+		.help(help)
+		.accessibilityLabel(title)
 	}
 
 	@ViewBuilder private var menuContent: some View {
@@ -158,8 +187,138 @@ struct SelectionMenuButton: View {
 	private func apply(_ criterion: SelectionCriterion) {
 		switch mode {
 		case .select: model.select(criterion)
+		case .only: model.only(criterion)
 		case .unselect: model.unselect(criterion)
 		}
+	}
+}
+
+/// Add to Collection or Remove from Collection pull-down menu, one item per collection.
+struct CollectionMembershipMenuButton: View {
+	enum Mode {
+		case add
+		case remove
+	}
+
+	let mode: Mode
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		let counts = model.counts
+		let collections = model.collectionNames
+		let title = mode == .add ? counts.addToCollectionButtonTitle : counts.removeFromCollectionButtonTitle
+		let enabled = !collections.isEmpty && (mode == .add ? counts.addToCollection > 0 : counts.removeFromCollection > 0)
+		Menu {
+			if collections.isEmpty {
+				Button("No Collections") {}.disabled(true)
+			} else {
+				ForEach(collections, id: \.self) { name in
+					let applicable = model.selectedBooks.filter { mode == .add ? !$0.collections.contains(name) : $0.collections.contains(name) }.count
+					Button("\(name) (\(applicable))") {
+						model.enqueueCollectionMembership(mode == .add ? .addToCollection : .removeFromCollection, collection: name)
+					}
+					.disabled(applicable == 0)
+				}
+			}
+		} label: {
+			MenuLabel(text: title)
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.opacity(enabled ? 1 : 0.42)
+		.disabled(!enabled)
+		.help(mode == .add ? "Add the selected books to a collection" : "Remove the selected books from a collection")
+		.accessibilityLabel(title)
+	}
+}
+
+/// Create Collection pull-down: an empty collection or one from the current selection.
+struct CreateCollectionMenuButton: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		Menu {
+			Button("Create Empty Collection…") {
+				promptCreate(fromSelection: false)
+			}
+			Button("Create from Selection (\(model.selection.count))…") {
+				promptCreate(fromSelection: true)
+			}
+			.disabled(model.selection.isEmpty)
+		} label: {
+			MenuLabel(text: "Create Collection")
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.help("Create a new collection in Kindle for Mac")
+		.accessibilityLabel("Create Collection")
+	}
+
+	private func promptCreate(fromSelection: Bool) {
+		let alert = NSAlert()
+		alert.messageText = fromSelection ? "Create Collection from Selection" : "Create Empty Collection"
+		alert.informativeText = fromSelection
+			? "Kindle creates the collection with the \(model.selection.count) selected books."
+			: "Kindle creates a new empty collection."
+		alert.addButton(withTitle: "Create")
+		alert.addButton(withTitle: "Cancel")
+		let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+		field.placeholderString = "Collection name"
+		alert.accessoryView = field
+		alert.window.initialFirstResponder = field
+		NSApp.activate(ignoringOtherApps: true)
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !name.isEmpty else { return }
+		if model.collectionNames.contains(name) {
+			let warning = NSAlert()
+			warning.messageText = "Collection Already Exists"
+			warning.informativeText = "A collection named \"\(name)\" already exists. Choose another name."
+			warning.runModal()
+			return
+		}
+		_ = model.enqueue(kind: .createCollection, ids: fromSelection ? model.selectedBooks.map(\.id) : [], collection: name)
+	}
+}
+
+/// Remove Collection pull-down: pick a collection, confirm, then delete it in Kindle.
+struct RemoveCollectionMenuButton: View {
+	@Environment(AppModel.self) private var model
+
+	var body: some View {
+		let collections = model.collectionNames
+		Menu {
+			if collections.isEmpty {
+				Button("No Collections") {}.disabled(true)
+			} else {
+				ForEach(collections, id: \.self) { name in
+					Button(name) { confirmRemove(name) }
+				}
+			}
+		} label: {
+			MenuLabel(text: "Remove Collection")
+		}
+		.menuStyle(.borderlessButton)
+		.menuIndicator(.hidden)
+		.fixedSize()
+		.opacity(collections.isEmpty ? 0.42 : 1)
+		.disabled(collections.isEmpty)
+		.help("Delete a collection in Kindle for Mac")
+		.accessibilityLabel("Remove Collection")
+	}
+
+	private func confirmRemove(_ name: String) {
+		let alert = NSAlert()
+		alert.alertStyle = .warning
+		alert.messageText = "Delete Collection \"\(name)\"?"
+		alert.informativeText = "This permanently deletes the collection in Kindle for Mac. The books stay in your library."
+		alert.addButton(withTitle: "Delete")
+		alert.addButton(withTitle: "Cancel")
+		NSApp.activate(ignoringOtherApps: true)
+		guard alert.runModal() == .alertFirstButtonReturn else { return }
+		_ = model.enqueue(kind: .removeCollection, ids: [], collection: name)
 	}
 }
 

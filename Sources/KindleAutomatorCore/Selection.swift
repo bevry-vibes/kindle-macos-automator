@@ -17,20 +17,33 @@ public enum SelectionRules {
 	}
 
 	public static func applies(_ kind: ActionKind, to book: Book) -> Bool {
+		applies(kind, to: book, collection: nil)
+	}
+
+	/// With a collection name, Add to Collection skips books already in it and Remove from Collection keeps only books in it.
+	public static func applies(_ kind: ActionKind, to book: Book, collection: String?) -> Bool {
 		switch kind {
 		case .download: return downloadable(book)
 		case .removeDownload: return removable(book)
 		case .markUnread: return canMarkUnread(book)
 		case .selectInKindle: return true
+		case .addToCollection:
+			if let collection { return !book.collections.contains(collection) }
+			return true
+		case .removeFromCollection:
+			if let collection { return book.collections.contains(collection) }
+			return !book.collections.isEmpty
+		case .createCollection: return true
+		case .removeCollection, .maintainCollections: return false
 		}
 	}
 
-	public static func applicableBooks(for kind: ActionKind, in selected: [Book]) -> [Book] {
-		selected.filter { applies(kind, to: $0) }
+	public static func applicableBooks(for kind: ActionKind, in selected: [Book], collection: String? = nil) -> [Book] {
+		selected.filter { applies(kind, to: $0, collection: collection) }
 	}
 
-	public static func applicableIDs(for kind: ActionKind, in selected: [Book]) -> [String] {
-		applicableBooks(for: kind, in: selected).map(\.id)
+	public static func applicableIDs(for kind: ActionKind, in selected: [Book], collection: String? = nil) -> [String] {
+		applicableBooks(for: kind, in: selected, collection: collection).map(\.id)
 	}
 }
 
@@ -48,7 +61,7 @@ public struct ActionCounts: Codable, Hashable, Sendable {
 		download = selected.filter(SelectionRules.downloadable).count
 		removeDownload = selected.filter(SelectionRules.removable).count
 		addToCollection = selected.count
-		removeFromCollection = selected.count
+		removeFromCollection = selected.filter { !$0.collections.isEmpty }.count
 		markRead = selected.count
 		markUnread = selected.filter(SelectionRules.canMarkUnread).count
 		selectInKindle = selected.count
@@ -134,7 +147,32 @@ public enum SelectionCriterion: Hashable, Sendable {
 	}
 }
 
-/// Values derived from the library for the Select and Unselect submenus.
+/// How a Select, Only, or Unselect menu applies a criterion to the current selection.
+public enum SelectionMode: Sendable {
+	case select
+	case only
+	case unselect
+
+	public func apply(_ criterion: SelectionCriterion, to selection: Set<String>, books: [Book]) -> Set<String> {
+		switch self {
+		case .select:
+			switch criterion {
+			case .none: return []
+			case .all: return Set(books.map(\.id))
+			default: return selection.union(criterion.ids(in: books))
+			}
+		case .only:
+			return criterion.ids(in: books)
+		case .unselect:
+			switch criterion {
+			case .all, .none: return []
+			default: return selection.subtracting(criterion.ids(in: books))
+			}
+		}
+	}
+}
+
+/// Values derived from the library for the Select, Only, and Unselect submenus.
 public enum BookCatalog {
 	/// Collection names present in the library, sorted alphanumerically.
 	public static func collections(in books: [Book]) -> [String] {

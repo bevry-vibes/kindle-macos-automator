@@ -45,6 +45,20 @@ struct PermissionSnapshot: Hashable {
 	}
 	var backgroundLaunch: Bool
 
+	/// When on, the app keeps the Unread, Reading, Read, and Finished collections in sync with Kindle state.
+	var maintainSmartCollections: Bool {
+		didSet {
+			UserDefaults.standard.set(maintainSmartCollections, forKey: Self.maintainDefaultsKey)
+			appLog("maintain reading collections: \(maintainSmartCollections)")
+			if maintainSmartCollections {
+				smartMaintenanceAttemptedSignature = nil
+				scheduleSmartMaintenanceIfNeeded()
+			} else {
+				cancelPendingSmartMaintenance()
+			}
+		}
+	}
+
 	// Environment status
 	var permissions = PermissionSnapshot()
 	var kindleRunning = false
@@ -66,6 +80,8 @@ struct PermissionSnapshot: Hashable {
 	@ObservationIgnored var onShowMainWindow: (() -> Void)?
 
 	private static let voiceDefaultsKey = "voiceEnabled"
+	private static let maintainDefaultsKey = "maintainSmartCollections"
+	@ObservationIgnored private var smartMaintenanceAttemptedSignature: String?
 
 	private init() {
 		let defaults = UserDefaults.standard
@@ -74,6 +90,7 @@ struct PermissionSnapshot: Hashable {
 		} else {
 			voiceEnabled = defaults.bool(forKey: Self.voiceDefaultsKey)
 		}
+		maintainSmartCollections = defaults.bool(forKey: Self.maintainDefaultsKey)
 		backgroundLaunch = LaunchOptions.isBackground
 		AppInfo.ensureSupportDirectories()
 		refreshPermissions()
@@ -213,6 +230,7 @@ struct PermissionSnapshot: Hashable {
 			libraryError = nil
 			libraryAccess = "granted"
 			lastRefresh = Date()
+			if maintainSmartCollections { scheduleSmartMaintenanceIfNeeded() }
 		case let .failure(error):
 			let raw = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
 			let message: String
@@ -244,24 +262,17 @@ struct PermissionSnapshot: Hashable {
 
 	/// Apply the Select menu criterion.
 	func select(_ criterion: SelectionCriterion) {
-		switch criterion {
-		case .none:
-			selection = []
-		case .all:
-			selection = Set(books.map(\.id))
-		default:
-			selection.formUnion(criterion.ids(in: books))
-		}
+		selection = SelectionMode.select.apply(criterion, to: selection, books: books)
 	}
 
 	/// Apply the Unselect menu criterion.
 	func unselect(_ criterion: SelectionCriterion) {
-		switch criterion {
-		case .all, .none:
-			selection = []
-		default:
-			selection.subtract(criterion.ids(in: books))
-		}
+		selection = SelectionMode.unselect.apply(criterion, to: selection, books: books)
+	}
+
+	/// Apply the Only menu criterion: clear the selection, then select the matches.
+	func only(_ criterion: SelectionCriterion) {
+		selection = SelectionMode.only.apply(criterion, to: selection, books: books)
 	}
 
 	var collectionNames: [String] {
@@ -280,11 +291,11 @@ struct PermissionSnapshot: Hashable {
 	// MARK: - queue control
 
 	@discardableResult
-	func enqueue(kind: ActionKind, ids: [String], quiet: Bool = false) -> QueuedAction? {
+	func enqueue(kind: ActionKind, ids: [String], collection: String? = nil, quiet: Bool = false) -> QueuedAction? {
 		var seen = Set<String>()
 		let unique = ids.filter { seen.insert($0).inserted }
-		guard !unique.isEmpty else { return nil }
-		let action = QueuedAction(kind: kind, bookIDs: unique, quiet: quiet)
+		if unique.isEmpty, kind != .createCollection, kind != .removeCollection, kind != .maintainCollections { return nil }
+		let action = QueuedAction(kind: kind, bookIDs: unique, collection: collection, quiet: quiet)
 		queue.append(action)
 		appLog("queued \(kind.rawValue) action \(action.id.uuidString.prefix(8)) with \(unique.count) books")
 		notifyQueueChanged()
@@ -473,6 +484,37 @@ struct PermissionSnapshot: Hashable {
 		}
 	}
 
+	func enqueueCollectionMembership(_ kind: ActionKind, collection: String) {
+		let ids = SelectionRules.applicableIDs(for: kind, in: selectedBooks, collection: collection)
+		_ = enqueue(kind: kind, ids: ids, collection: collection)
+	}
+
+	// MARK: - automated reading collections
+
+	func scheduleSmartMaintenanceIfNeeded() {
+		guard maintainSmartCollections else { return }
+		guard !queue.contains(where: { $0.kind == .maintainCollections && ($0.status == .pending || $0.status == .running) }) else { return }
+		guard let existing = try? store.collectionNames(), let snapshot = try? store.load() else { return }
+		let plans = SmartCollectionPlanner.plans(books: snapshot, existingCollectionNames: Set(existing))
+		let signature = SmartCollectionPlanner.signature(plans)
+		guard !signature.isEmpty else { return }
+		guard signature != smartMaintenanceAttemptedSignature else { return }
+		smartMaintenanceAttemptedSignature = signature
+		appLog("smart collections: queueing maintenance")
+		_ = enqueue(kind: .maintainCollections, ids: [], quiet: true)
+	}
+
+	private func cancelPendingSmartMaintenance() {
+		let pending = queue.filter { $0.kind == .maintainCollections && $0.status == .pending }.map(\.id)
+		let running = queue.contains { $0.kind == .maintainCollections && $0.status == .running }
+		if !pending.isEmpty {
+			queue.removeAll { pending.contains($0.id) }
+			notifyQueueChanged()
+		}
+		if running { engine.cancel() }
+		smartMaintenanceAttemptedSignature = nil
+	}
+
 	// MARK: - control socket
 
 	func startControlServer() {
@@ -563,7 +605,7 @@ struct PermissionSnapshot: Hashable {
 			return ControlResponse(status: makeStatus())
 		case "enqueue":
 			guard let rawKind = request.kind, let kind = ActionKind(rawValue: rawKind) else {
-				return .failure("Unknown action kind: \(request.kind ?? ""). Use download, remove-download, mark-unread, or select-in-kindle.")
+				return .failure("Unknown action kind: \(request.kind ?? "").")
 			}
 			var ids = request.ids ?? []
 			if request.notDownloaded == true {
@@ -573,10 +615,18 @@ struct PermissionSnapshot: Hashable {
 				await ensureLibraryLoaded()
 				ids += books.filter { $0.downloadState == .cloudOnly }.map(\.id)
 			}
-			guard !ids.isEmpty else {
+			let collection = request.collection?.trimmingCharacters(in: .whitespacesAndNewlines)
+			let collectionKinds: Set<ActionKind> = [.addToCollection, .removeFromCollection, .createCollection, .removeCollection]
+			if collectionKinds.contains(kind), collection?.isEmpty ?? true {
+				return .failure("This action needs a collection name. Use --collection.")
+			}
+			if kind == .maintainCollections {
+				return .failure("Maintain reading collections runs from the app menu only.")
+			}
+			if ids.isEmpty, kind != .createCollection, kind != .removeCollection {
 				return .failure("No book IDs given. Use --id, --not-downloaded, or --stdin.")
 			}
-			guard let action = enqueue(kind: kind, ids: ids, quiet: request.quiet ?? false) else {
+			guard let action = enqueue(kind: kind, ids: ids, collection: collection, quiet: request.quiet ?? false) else {
 				return .failure("No book IDs given.")
 			}
 			return ControlResponse(action: action, queue: makeQueueSnapshot())
@@ -602,6 +652,24 @@ struct PermissionSnapshot: Hashable {
 			let timeout = request.timeout ?? 600
 			let result = await waitFor(actionID: actionID, timeout: timeout)
 			return ControlResponse(action: result.action, queue: makeQueueSnapshot(), timedOut: result.timedOut)
+		case "debug.tree":
+			let name = request.name ?? "debug-tree.txt"
+			guard DebugAX.dumpTree(name: name) != nil else { return .failure("Kindle is not running.") }
+			return ControlResponse(queue: makeQueueSnapshot())
+		case "debug.press":
+			let pressed = DebugAX.press(identifier: request.identifier, label: request.label, index: request.index ?? 0)
+			return pressed ? ControlResponse(queue: makeQueueSnapshot()) : .failure("No pressable element matched.")
+		case "debug.type":
+			guard let text = request.name else { return .failure("debug.type needs name as the text.") }
+			return DebugAX.setTextField(text) ? ControlResponse(queue: makeQueueSnapshot()) : .failure("No text field found.")
+		case "debug.act":
+			guard let action = request.axAction else { return .failure("debug.act needs axAction.") }
+			let performed = DebugAX.act(label: request.label, identifier: request.identifier, action: action, index: request.index ?? 0)
+			return performed ? ControlResponse(queue: makeQueueSnapshot()) : .failure("No element with that action matched.")
+		case "debug.ax":
+			guard let asin = request.asin, let action = request.axAction else { return .failure("debug.ax needs asin and axAction.") }
+			let performed = DebugAX.perform(asin: asin, action: action)
+			return performed ? ControlResponse(queue: makeQueueSnapshot()) : .failure("Element or action not found.")
 		case "open":
 			onShowMainWindow?()
 			return ControlResponse()

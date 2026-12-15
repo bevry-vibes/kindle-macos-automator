@@ -18,7 +18,7 @@ private func makeFixtureDatabase() throws -> URL {
 	#expect(sqlite3_open(url.path, &db) == SQLITE_OK)
 	guard let db else { throw LibraryStoreError("no db") }
 	let schema = """
-	CREATE TABLE ZBOOK (Z_PK INTEGER PRIMARY KEY, Z_OPT INTEGER, ZBOOKID VARCHAR, ZDISPLAYTITLE VARCHAR, ZRAWBOOKSTATE INTEGER, ZRAWBOOKTYPE INTEGER, ZRAWISDICTIONARY INTEGER, ZRAWISUNREAD INTEGER, ZPATH VARCHAR, ZMIMETYPE VARCHAR, ZSYNCMETADATAATTRIBUTES BLOB);
+	CREATE TABLE ZBOOK (Z_PK INTEGER PRIMARY KEY, Z_OPT INTEGER, ZBOOKID VARCHAR, ZDISPLAYTITLE VARCHAR, ZRAWBOOKSTATE INTEGER, ZRAWBOOKTYPE INTEGER, ZRAWISDICTIONARY INTEGER, ZRAWISUNREAD INTEGER, ZPATH VARCHAR, ZMIMETYPE VARCHAR, ZSYNCMETADATAATTRIBUTES BLOB, ZRAWCURRENTPOSITION INTEGER, ZRAWMAXPOSITION INTEGER);
 	CREATE TABLE ZGROUP (Z_PK INTEGER PRIMARY KEY, ZGROUPID VARCHAR, ZDISPLAYNAME VARCHAR);
 	CREATE TABLE ZGROUPITEM (Z_PK INTEGER PRIMARY KEY, ZBOOK INTEGER, ZPARENTCONTAINER INTEGER, ZPOSITION INTEGER);
 	CREATE TABLE ZCOLLECTIONV2 (Z_PK INTEGER PRIMARY KEY, ZNAME VARCHAR);
@@ -62,6 +62,7 @@ private func makeFixtureDatabase() throws -> URL {
 	INSERT INTO ZCOLLECTIONV2 (Z_PK, ZNAME) VALUES (30, 'zeta'), (31, 'Alpha'), (32, '10 later'), (33, '2 early');
 	INSERT INTO ZCOLLECTIONITEM (Z_PK, ZBOOK, ZCOLLECTION) VALUES (40, 1, 30), (41, 1, 31), (42, 1, 32), (43, 1, 33), (44, 2, 31);
 	"""
+	#expect(sqlite3_exec(db, "UPDATE ZBOOK SET ZRAWCURRENTPOSITION = 25, ZRAWMAXPOSITION = 100 WHERE Z_PK = 1", nil, nil, nil) == SQLITE_OK)
 	#expect(sqlite3_exec(db, extra, nil, nil, nil) == SQLITE_OK)
 	sqlite3_close(db)
 	return url
@@ -81,6 +82,7 @@ private func makeFixtureDatabase() throws -> URL {
 		#expect(alpha.downloadState == .downloaded)
 		#expect(alpha.type == .book)
 		#expect(alpha.isUnread == false)
+		#expect(alpha.readingProgress == 0.25)
 		#expect(alpha.series == ["Series Alpha"])
 		#expect(alpha.collections == ["2 early", "10 later", "Alpha", "zeta"])
 

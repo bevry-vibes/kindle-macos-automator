@@ -79,6 +79,8 @@ public struct Book: Identifiable, Hashable, Codable, Sendable {
 	public var type: BookType
 	public var collections: [String]
 	public var isUnread: Bool
+	/// Reading progress from 0 to 1, when Kindle reports a maximum position.
+	public var readingProgress: Double?
 	public var rawBookState: Int
 	public var rawBookType: Int
 
@@ -91,6 +93,7 @@ public struct Book: Identifiable, Hashable, Codable, Sendable {
 		type: BookType,
 		collections: [String] = [],
 		isUnread: Bool = false,
+		readingProgress: Double? = nil,
 		rawBookState: Int = 0,
 		rawBookType: Int = 0
 	) {
@@ -102,6 +105,7 @@ public struct Book: Identifiable, Hashable, Codable, Sendable {
 		self.type = type
 		self.collections = collections
 		self.isUnread = isUnread
+		self.readingProgress = readingProgress
 		self.rawBookState = rawBookState
 		self.rawBookType = rawBookType
 	}

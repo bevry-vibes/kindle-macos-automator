@@ -47,7 +47,8 @@ public final class LibraryStore: @unchecked Sendable {
 		SELECT b.Z_PK, b.Z_OPT, b.ZBOOKID, b.ZDISPLAYTITLE, b.ZRAWBOOKSTATE, b.ZRAWBOOKTYPE,
 			b.ZRAWISDICTIONARY, b.ZRAWISUNREAD, b.ZPATH, b.ZMIMETYPE, b.ZSYNCMETADATAATTRIBUTES,
 			(SELECT group_concat(g.ZDISPLAYNAME, char(31)) FROM ZGROUPITEM gi JOIN ZGROUP g ON g.Z_PK = gi.ZPARENTCONTAINER WHERE gi.ZBOOK = b.Z_PK),
-			(SELECT group_concat(c.ZNAME, char(31)) FROM ZCOLLECTIONITEM ci JOIN ZCOLLECTIONV2 c ON c.Z_PK = ci.ZCOLLECTION WHERE ci.ZBOOK = b.Z_PK)
+			(SELECT group_concat(c.ZNAME, char(31)) FROM ZCOLLECTIONITEM ci JOIN ZCOLLECTIONV2 c ON c.Z_PK = ci.ZCOLLECTION WHERE ci.ZBOOK = b.Z_PK),
+			b.ZRAWCURRENTPOSITION, b.ZRAWMAXPOSITION
 		FROM ZBOOK b
 		"""
 		var statement: OpaquePointer?
@@ -86,6 +87,7 @@ public final class LibraryStore: @unchecked Sendable {
 				),
 				collections: LibraryStore.splitList(text(statement, 12)),
 				isUnread: sqlite3_column_type(statement, 7) != SQLITE_NULL && sqlite3_column_int64(statement, 7) != 0,
+				readingProgress: LibraryStore.progress(current: sqlite3_column_int64(statement, 13), maximum: sqlite3_column_int64(statement, 14)),
 				rawBookState: Int(sqlite3_column_int64(statement, 4)),
 				rawBookType: Int(sqlite3_column_int64(statement, 5))
 			)
@@ -198,6 +200,29 @@ public final class LibraryStore: @unchecked Sendable {
 			.replacingOccurrences(of: "\t", with: " ")
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 		return collapsed.isEmpty ? "(Untitled)" : collapsed
+	}
+
+	public static func progress(current: Int64, maximum: Int64) -> Double? {
+		guard maximum > 0 else { return nil }
+		return min(1, max(0, Double(current) / Double(maximum)))
+	}
+
+	/// Every collection name in the Kindle library, sorted alphanumerically.
+	public func collectionNames() throws -> [String] {
+		lock.lock()
+		defer { lock.unlock() }
+		let db = try openDatabase()
+		defer { sqlite3_close(db) }
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, "SELECT ZNAME FROM ZCOLLECTIONV2", -1, &statement, nil) == SQLITE_OK, let statement else {
+			throw LibraryStoreError("Could not read the Kindle collections: \(lastError(db))")
+		}
+		defer { sqlite3_finalize(statement) }
+		var names: [String] = []
+		while sqlite3_step(statement) == SQLITE_ROW {
+			if let name = text(statement, 0), !name.isEmpty { names.append(name) }
+		}
+		return names.sorted { LibraryStore.alphanumericCompare($0, $1) == .orderedAscending }
 	}
 
 	public static func alphanumericCompare(_ left: String, _ right: String) -> ComparisonResult {

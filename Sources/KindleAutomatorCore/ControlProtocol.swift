@@ -28,6 +28,13 @@ public struct ControlRequest: Codable, Sendable {
 	public var actionID: String?
 	public var actionIDs: [String]?
 	public var filter: BookFilter?
+	public var collection: String?
+	public var identifier: String?
+	public var label: String?
+	public var name: String?
+	public var asin: String?
+	public var axAction: String?
+	public var index: Int?
 
 	public init(
 		command: String,
@@ -38,7 +45,14 @@ public struct ControlRequest: Codable, Sendable {
 		quiet: Bool? = nil,
 		actionID: String? = nil,
 		actionIDs: [String]? = nil,
-		filter: BookFilter? = nil
+		filter: BookFilter? = nil,
+		collection: String? = nil,
+		identifier: String? = nil,
+		label: String? = nil,
+		name: String? = nil,
+		asin: String? = nil,
+		axAction: String? = nil,
+		index: Int? = nil
 	) {
 		self.command = command
 		self.kind = kind
@@ -49,6 +63,13 @@ public struct ControlRequest: Codable, Sendable {
 		self.actionID = actionID
 		self.actionIDs = actionIDs
 		self.filter = filter
+		self.collection = collection
+		self.identifier = identifier
+		self.label = label
+		self.name = name
+		self.asin = asin
+		self.axAction = axAction
+		self.index = index
 	}
 }
 

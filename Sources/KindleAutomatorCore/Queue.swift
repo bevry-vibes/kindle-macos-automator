@@ -1,11 +1,16 @@
 import Foundation
 
-/// A queued action type. Collection actions and Mark as Read are future work.
+/// A queued action type.
 public enum ActionKind: String, Codable, CaseIterable, Sendable {
 	case download
 	case removeDownload = "remove-download"
 	case markUnread = "mark-unread"
 	case selectInKindle = "select-in-kindle"
+	case addToCollection = "add-to-collection"
+	case removeFromCollection = "remove-from-collection"
+	case createCollection = "create-collection"
+	case removeCollection = "remove-collection"
+	case maintainCollections = "maintain-collections"
 
 	public var title: String {
 		switch self {
@@ -13,6 +18,11 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 		case .removeDownload: return "Remove Download"
 		case .markUnread: return "Mark as Unread"
 		case .selectInKindle: return "Select in Kindle"
+		case .addToCollection: return "Add to Collection"
+		case .removeFromCollection: return "Remove from Collection"
+		case .createCollection: return "Create Collection"
+		case .removeCollection: return "Remove Collection"
+		case .maintainCollections: return "Maintain Reading Collections"
 		}
 	}
 
@@ -22,6 +32,11 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 		case .removeDownload: return "Removing download"
 		case .markUnread: return "Marking as unread"
 		case .selectInKindle: return "Selecting"
+		case .addToCollection: return "Adding to collection"
+		case .removeFromCollection: return "Removing from collection"
+		case .createCollection: return "Creating collection"
+		case .removeCollection: return "Removing collection"
+		case .maintainCollections: return "Maintaining reading collections"
 		}
 	}
 
@@ -31,6 +46,11 @@ public enum ActionKind: String, Codable, CaseIterable, Sendable {
 		case .removeDownload: return "Removed download"
 		case .markUnread: return "Marked as unread"
 		case .selectInKindle: return "Selected"
+		case .addToCollection: return "Added to collection"
+		case .removeFromCollection: return "Removed from collection"
+		case .createCollection: return "Created collection"
+		case .removeCollection: return "Removed collection"
+		case .maintainCollections: return "Maintained reading collections"
 		}
 	}
 }
@@ -74,7 +94,11 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 	public var id: UUID
 	public var kind: ActionKind
 	public var bookIDs: [String]
+	/// The target collection for collection actions.
+	public var collection: String?
 	public var quiet: Bool
+	/// A live progress line for actions that do not work book by book, such as maintenance.
+	public var progressNote: String?
 	public var createdAt: Date
 	public var startedAt: Date?
 	public var finishedAt: Date?
@@ -86,7 +110,9 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 		id: UUID = UUID(),
 		kind: ActionKind,
 		bookIDs: [String],
+		collection: String? = nil,
 		quiet: Bool = false,
+		progressNote: String? = nil,
 		createdAt: Date = Date(),
 		startedAt: Date? = nil,
 		finishedAt: Date? = nil,
@@ -98,7 +124,9 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 		self.kind = kind
 		var seen = Set<String>()
 		self.bookIDs = bookIDs.filter { seen.insert($0).inserted }
+		self.collection = collection
 		self.quiet = quiet
+		self.progressNote = progressNote
 		self.createdAt = createdAt
 		self.startedAt = startedAt
 		self.finishedAt = finishedAt
@@ -126,12 +154,17 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 	}
 
 	/// Close the action and derive its final status from the results.
+	///
+	/// An action without book results is failed when it carries a message,
+	/// unless a handler set its status explicitly.
 	public mutating func finalize(at date: Date = Date(), message: String? = nil) {
 		if let message { self.message = message }
 		finishedAt = date
 		if count(of: .cancelled) > 0 {
 			status = .cancelled
 		} else if count(of: .failed) > 0 {
+			status = .failed
+		} else if bookIDs.isEmpty, let message, !message.isEmpty, status != .cancelled {
 			status = .failed
 		} else {
 			status = .completed
@@ -146,19 +179,38 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 	public var progressText: String {
 		let remaining = remainingIDs
 		let total = bookIDs.count
+		let scope = collection.map { " \"\($0)\"" } ?? ""
 		switch status {
 		case .pending:
+			if kind == .maintainCollections {
+				return "Queued: Maintain reading collections (Unread, Reading, Read, Finished)"
+			}
+			if kind == .createCollection {
+				return total == 0 ? "Queued: Create collection\(scope)" : "Queued: Create collection\(scope) with \(QueueText.books(total)): \(bookIDs.joined(separator: ", "))"
+			}
+			if kind == .removeCollection { return "Queued: Remove collection\(scope)" }
 			if total == 0 { return "Queued: \(kind.title) (no books)" }
+			if let collection { return "Queued: \(kind.title) \"\(collection)\" \(QueueText.books(total)): \(remaining.joined(separator: ", "))" }
 			return "Queued: \(kind.title) \(QueueText.books(total)): \(remaining.joined(separator: ", "))"
 		case .running:
-			if remaining.isEmpty { return "\(kind.progressVerb) \(total)/\(total) books." }
-			return "\(kind.progressVerb) \(remaining.count)/\(total) remaining books: \(remaining.joined(separator: ", "))"
+			if kind == .maintainCollections {
+				return progressNote ?? "Maintaining reading collections"
+			}
+			if kind == .createCollection, total == 0 { return "Creating collection\(scope)" }
+			if kind == .removeCollection { return "Removing collection\(scope)" }
+			if remaining.isEmpty { return "\(kind.progressVerb)\(scope) \(total)/\(total) books." }
+			return "\(kind.progressVerb)\(scope) \(remaining.count)/\(total) remaining books: \(remaining.joined(separator: ", "))"
 		case .completed, .failed, .cancelled:
 			let done = count(of: .done)
 			let skipped = count(of: .skipped)
 			let failed = count(of: .failed)
 			let cancelled = count(of: .cancelled)
-			var line = "\(kind.doneVerb) \(done + skipped)/\(total) books."
+			var line: String
+			if total == 0 {
+				line = kind == .maintainCollections ? "Maintained reading collections." : "\(kind.doneVerb)\(scope)."
+			} else {
+				line = "\(kind.doneVerb)\(scope) \(done + skipped)/\(total) books."
+			}
 			if skipped > 0 {
 				line += " Skipped: \(describe(.skipped))."
 			}

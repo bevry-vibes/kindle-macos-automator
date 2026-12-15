@@ -41,8 +41,9 @@ enum CLI {
 	      List library items. Types: book, sample, document, dictionary, audiobook, other.
 	  kindle-macos-automator refresh [--json]
 	      Reload the library from Kindle for Mac.
-	  kindle-macos-automator enqueue <action> (--id <id>... | --not-downloaded | --stdin) [--wait] [--timeout <seconds>] [--quiet] [--json]
-	      Queue an action. Actions: download, remove-download, mark-unread, select-in-kindle.
+	  kindle-macos-automator enqueue <action> (--id <id>... | --not-downloaded | --stdin) [--collection <name>] [--wait] [--timeout <seconds>] [--quiet] [--json]
+	      Queue an action. Actions: download, remove-download, mark-unread, select-in-kindle, add-to-collection, remove-from-collection, create-collection, remove-collection.
+	      --collection names the target collection for collection actions. create-collection with --id books adds them, and without --id creates an empty collection.
 	      --not-downloaded queues every cloud-only book for download.
 	      --wait blocks until the action finishes. --quiet skips the voice announcements.
 	  kindle-macos-automator queue list [--json]
@@ -358,14 +359,14 @@ enum CLI {
 	}
 
 	private static func runEnqueue(_ arguments: [String]) throws -> Int32 {
-		let options = try parse(arguments, valueOptions: ["id", "timeout"], flagOptions: ["json", "wait", "quiet", "not-downloaded", "stdin"])
+		let options = try parse(arguments, valueOptions: ["id", "timeout", "collection"], flagOptions: ["json", "wait", "quiet", "not-downloaded", "stdin"])
 		guard let kind = options.positional.first else {
 			throw CLIError.usage("enqueue needs an action: \(actionNames.joined(separator: ", ")).")
 		}
 		guard options.positional.count == 1 else {
 			throw CLIError.usage("Unexpected argument: \(options.positional[1]).")
 		}
-		if ["add-to-collection", "remove-from-collection", "mark-read"].contains(kind) {
+		if ["mark-read"].contains(kind) {
 			throw CLIError.usage("\(kind) is not implemented yet.")
 		}
 		guard actionNames.contains(kind) else {
@@ -378,7 +379,12 @@ enum CLI {
 			ids += text.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init)
 		}
 		let notDownloaded = options.has("not-downloaded")
-		guard !ids.isEmpty || notDownloaded else {
+		let collectionKinds = ["add-to-collection", "remove-from-collection", "remove-collection", "create-collection"]
+		let collection = options.value("collection")
+		if collectionKinds.contains(kind), (collection ?? "").isEmpty {
+			throw CLIError.usage("Collection actions need --collection <name>.")
+		}
+		if kind != "create-collection", kind != "remove-collection", ids.isEmpty, !notDownloaded {
 			throw CLIError.usage("Give book IDs with --id, --not-downloaded, or --stdin.")
 		}
 		var timeoutSeconds: Double = 600
@@ -391,7 +397,8 @@ enum CLI {
 			kind: kind,
 			ids: ids.isEmpty ? nil : ids,
 			notDownloaded: notDownloaded ? true : nil,
-			quiet: options.has("quiet") ? true : nil
+			quiet: options.has("quiet") ? true : nil,
+			collection: collection
 		)
 		let response = try send(request)
 		guard let action = response.action else { throw CLIError.server("The app returned no action.") }

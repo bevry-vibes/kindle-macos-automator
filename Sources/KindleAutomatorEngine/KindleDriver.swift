@@ -779,6 +779,97 @@ public final class KindleDriver {
 		}
 	}
 
+	// MARK: - collection sheets and dialogs (pure Accessibility)
+
+	/// True when the Add to Collection sheet is open.
+	public func addToCollectionSheetOpen() -> Bool {
+		findElement(appElement, maxDepth: 16) { self.stringAttr($0, kAXIdentifierAttribute) == "OOBCollectionAddition.DoneButton" } != nil
+	}
+
+	/// Press Done in the Add to Collection sheet.
+	public func pressAddToCollectionDone() -> Bool {
+		guard let done = findElement(appElement, maxDepth: 16, predicate: { self.stringAttr($0, kAXIdentifierAttribute) == "OOBCollectionAddition.DoneButton" }) else { return false }
+		let result = press(done)
+		Thread.sleep(forTimeInterval: 0.45)
+		return result
+	}
+
+	/// In the open Add to Collection sheet, press the row for one collection.
+	///
+	/// The sheet list is virtual: scroll it one page at a time until the row appears.
+	/// Returns false when the collection is not in the list. The sheet stays open.
+	public func pressAddToCollectionRow(collection: String) throws -> Bool {
+		func sheetRows() -> [AXUIElement] {
+			findElements(appElement, maxDepth: 16) { element in
+				self.stringAttr(element, kAXRoleAttribute) == "AXStaticText"
+					&& self.actionNames(element).contains("AXScrollDownByPage")
+					&& self.actionNames(element).contains(kAXPressAction as String)
+			}
+		}
+		func findRow() -> AXUIElement? {
+			sheetRows().first { self.stringAttr($0, kAXDescriptionAttribute) == collection }
+		}
+		if let row = findRow() { return press(row) }
+		var lastTop: String?
+		var unchanged = 0
+		for _ in 0..<16 {
+			try checkAbort()
+			let rows = sheetRows()
+			guard let first = rows.first else { break }
+			let top = self.stringAttr(first, kAXDescriptionAttribute) + String(Int(self.pointAttr(first, kAXPositionAttribute)?.y ?? 0))
+			_ = AXUIElementPerformAction(first, "AXScrollDownByPage" as CFString)
+			Thread.sleep(forTimeInterval: 0.45)
+			if let row = findRow() { return press(row) }
+			let after = sheetRows().first.map { self.stringAttr($0, kAXDescriptionAttribute) + String(Int(self.pointAttr($0, kAXPositionAttribute)?.y ?? 0)) }
+			if after == top || top == lastTop { unchanged += 1 } else { unchanged = 0 }
+			lastTop = top
+			if unchanged >= 2 { break }
+		}
+		return false
+	}
+
+	/// Set the value of the visible text field, such as the collection name dialog.
+	public func setVisibleTextField(_ value: String) -> Bool {
+		guard let field = findElement(appElement, maxDepth: 16, predicate: { self.stringAttr($0, kAXRoleAttribute) == "AXTextField" }) else { return false }
+		_ = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+		return AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, value as CFString) == .success
+	}
+
+	/// A pressable sidebar item with this exact description, such as "Add new" or "All collections".
+	public func sidebarItem(label: String) -> AXUIElement? {
+		findElement(appElement, maxDepth: 14) { element in
+			self.stringAttr(element, kAXRoleAttribute) == "AXStaticText"
+				&& self.stringAttr(element, kAXDescriptionAttribute) == label
+				&& self.actionNames(element).contains(kAXPressAction as String)
+		}
+	}
+
+	/// The pressable collection tile in the All collections view.
+	public func collectionTile(named name: String) -> AXUIElement? {
+		findElement(appElement, maxDepth: 14) { element in
+			guard self.stringAttr(element, kAXRoleAttribute) == kAXButtonRole as String else { return false }
+			let description = self.stringAttr(element, kAXDescriptionAttribute)
+			return description.hasPrefix(name + ". Collection.") && self.actionNames(element).contains(kAXPressAction as String)
+		}
+	}
+
+	/// A pressable button with this exact title or description.
+	public func pressableButton(label: String) -> AXUIElement? {
+		findElement(appElement, maxDepth: 16) { element in
+			self.stringAttr(element, kAXRoleAttribute) == kAXButtonRole as String
+				&& (self.stringAttr(element, kAXTitleAttribute) == label || self.stringAttr(element, kAXDescriptionAttribute) == label)
+				&& self.actionNames(element).contains(kAXPressAction as String)
+		}
+	}
+
+	/// A pressable button with this exact Accessibility identifier.
+	public func pressableElement(identifier: String) -> AXUIElement? {
+		findElement(appElement, maxDepth: 16) { element in
+			self.stringAttr(element, kAXIdentifierAttribute) == identifier
+				&& self.actionNames(element).contains(kAXPressAction as String)
+		}
+	}
+
 	// MARK: - navigation
 
 	/// Return to the library view and clear every active selection.

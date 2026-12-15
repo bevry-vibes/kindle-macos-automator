@@ -8,11 +8,13 @@ import MacosTCC
 public enum EngineError: Error, LocalizedError {
 	case permission(String)
 	case kindleNotRunning
+	case general(String)
 
 	public var errorDescription: String? {
 		switch self {
 		case let .permission(message): return message
 		case .kindleNotRunning: return "The Kindle app is not running. Open Kindle for Mac and try again."
+		case let .general(message): return message
 		}
 	}
 }
@@ -145,6 +147,16 @@ public final class AutomatorEngine: @unchecked Sendable {
 				try performMarkUnread(driver: driver, store: store, run: run)
 			case .selectInKindle:
 				try performSelectInKindle(driver: driver, store: store, run: run)
+			case .addToCollection:
+				try performCollectionMembership(driver: driver, store: store, run: run, adding: true)
+			case .removeFromCollection:
+				try performCollectionMembership(driver: driver, store: store, run: run, adding: false)
+			case .createCollection:
+				try performCreateCollection(driver: driver, store: store, run: run)
+			case .removeCollection:
+				try performRemoveCollection(driver: driver, store: store, run: run)
+			case .maintainCollections:
+				try performMaintainCollections(driver: driver, store: store, run: run)
 			}
 			if isCancelled || driver.isAborted {
 				run.cancelAllRemaining("Stopped by Escape.")
@@ -525,6 +537,271 @@ public final class AutomatorEngine: @unchecked Sendable {
 		let outcome = try driver.selectCells(targets: Set(lastTask.targetIDs), insideSeries: true, progress: markDone)
 		for id in outcome.missing {
 			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+		}
+		run.report()
+	}
+
+	// MARK: - collection actions
+
+	private func normalizedCollectionName(_ action: inout QueuedAction) throws -> String {
+		let name = (action.collection ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !name.isEmpty else { throw EngineError.general("No collection name was given.") }
+		action.collection = name
+		return name
+	}
+
+	private func waitForDatabase(_ store: LibraryStore, timeout: TimeInterval, condition: ([Book], [String]) -> Bool) -> Bool {
+		let deadline = Date().addingTimeInterval(timeout)
+		while Date() < deadline {
+			if isCancelled { return false }
+			if let books = try? store.load(), let names = try? store.collectionNames(), condition(books, names) { return true }
+			sleepWhileRunning(0.25)
+		}
+		return false
+	}
+
+	/// Toggle one book's membership in a collection through the Add to Collection sheet.
+	/// The book's context menu must already be open.
+	private func toggleCollectionInOpenMenu(driver: KindleDriver, store: LibraryStore, bookID: String, collection: String, expectMember: Bool) throws -> BookResult {
+		guard pressContextItem(driver: driver, labels: ["Add to Collection"]) != nil else {
+			driver.closeContextMenu()
+			return BookResult(.failed, "Kindle offered no Add to Collection item")
+		}
+		var sheetOpen = false
+		for _ in 0..<24 {
+			if driver.addToCollectionSheetOpen() { sheetOpen = true; break }
+			Thread.sleep(forTimeInterval: 0.15)
+		}
+		guard sheetOpen else { return BookResult(.failed, "The Add to Collection sheet did not open") }
+		let found = try driver.pressAddToCollectionRow(collection: collection)
+		guard found else {
+			_ = driver.pressAddToCollectionDone()
+			return BookResult(.failed, "Collection not found in the Add to Collection list")
+		}
+		Thread.sleep(forTimeInterval: 0.35)
+		_ = driver.pressAddToCollectionDone()
+		let confirmed = waitForDatabase(store, timeout: 4) { books, _ in
+			guard let book = books.first(where: { $0.id == bookID }) else { return false }
+			return book.collections.contains(collection) == expectMember
+		}
+		if confirmed { return BookResult(.done) }
+		return BookResult(.failed, "Kindle did not update the collection membership")
+	}
+
+	private func performAddBooksToCollection(driver: KindleDriver, store: LibraryStore, run: ActionRun, collection: String, ids: [String]) throws {
+		let snapshot = snapshotMap(store)
+		var targets: [String] = []
+		for id in ids where run.action.results[id] == nil {
+			if let book = snapshot[id], book.collections.contains(collection) {
+				run.action.setResult(BookResult(.skipped, "Already in collection"), for: id)
+			} else {
+				targets.append(id)
+			}
+		}
+		run.report()
+		guard !targets.isEmpty else { return }
+		try visitTargets(driver: driver, store: store, targets: targets, onMissing: { id in
+			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+			run.report()
+		}, visit: { id in
+			try driver.checkAbort()
+			let result = try toggleCollectionInOpenMenu(driver: driver, store: store, bookID: id, collection: collection, expectMember: true)
+			run.action.setResult(result, for: id)
+			run.report()
+		})
+	}
+
+	private func performCollectionMembership(driver: KindleDriver, store: LibraryStore, run: ActionRun, adding: Bool) throws {
+		let collection = try normalizedCollectionName(&run.action)
+		run.report()
+		let names = (try? store.collectionNames()) ?? []
+		guard names.contains(collection) else {
+			throw EngineError.general("No collection named \"\(collection)\" exists.")
+		}
+		if adding {
+			try performAddBooksToCollection(driver: driver, store: store, run: run, collection: collection, ids: run.action.bookIDs)
+			return
+		}
+		let snapshot = snapshotMap(store)
+		var targets: [String] = []
+		for id in run.action.bookIDs where run.action.results[id] == nil {
+			if let book = snapshot[id], !book.collections.contains(collection) {
+				run.action.setResult(BookResult(.skipped, "Not in collection"), for: id)
+			} else {
+				targets.append(id)
+			}
+		}
+		run.report()
+		guard !targets.isEmpty else { return }
+		try visitTargets(driver: driver, store: store, targets: targets, onMissing: { id in
+			run.action.setResult(BookResult(.failed, "Not found in Kindle library"), for: id)
+			run.report()
+		}, visit: { id in
+			try driver.checkAbort()
+			let result = try toggleCollectionInOpenMenu(driver: driver, store: store, bookID: id, collection: collection, expectMember: false)
+			run.action.setResult(result, for: id)
+			run.report()
+		})
+	}
+
+	/// Press Cancel in the Add Items to Collection picker that appears after a new collection is created.
+	private func dismissAddItemsPickerIfNeeded(_ driver: KindleDriver) {
+		let heading = driver.findElement(driver.appElement, maxDepth: 14) { element in
+			driver.stringAttr(element, kAXRoleAttribute) == "AXHeading"
+				&& driver.stringAttr(element, kAXDescriptionAttribute).hasPrefix("Add Items to Collection")
+		}
+		guard heading != nil else { return }
+		if let cancel = driver.pressableButton(label: "Cancel") {
+			_ = driver.press(cancel)
+			Thread.sleep(forTimeInterval: 0.9)
+		}
+	}
+
+	/// Create one empty collection through the library sidebar. Returns true when the database shows it.
+	private func createEmptyCollection(driver: KindleDriver, store: LibraryStore, name: String) throws -> Bool {
+		try driver.resetToLibrary()
+		guard let addNew = driver.sidebarItem(label: "Add new") else {
+			throw EngineError.general("The Add new collection control was not found.")
+		}
+		_ = driver.press(addNew)
+		Thread.sleep(forTimeInterval: 1.0)
+		guard driver.setVisibleTextField(name) else { throw EngineError.general("The collection name dialog did not open.") }
+		Thread.sleep(forTimeInterval: 0.25)
+		guard let create = driver.pressableButton(label: "Create") else {
+			throw EngineError.general("The Create button was not found in the collection dialog.")
+		}
+		_ = driver.press(create)
+		let created = waitForDatabase(store, timeout: 6) { _, names in names.contains(name) }
+		if !created {
+			if let cancel = driver.pressableButton(label: "Cancel") { _ = driver.press(cancel) }
+			Thread.sleep(forTimeInterval: 0.4)
+		} else {
+			Thread.sleep(forTimeInterval: 0.4)
+			dismissAddItemsPickerIfNeeded(driver)
+		}
+		return created
+	}
+
+	private func performCreateCollection(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
+		let name = try normalizedCollectionName(&run.action)
+		run.report()
+		let existing = (try? store.collectionNames()) ?? []
+		guard !existing.contains(name) else {
+			throw EngineError.general("A collection named \"\(name)\" already exists.")
+		}
+		let created = try createEmptyCollection(driver: driver, store: store, name: name)
+		guard created else {
+			throw EngineError.general("Kindle did not create the collection \"\(name)\".")
+		}
+		if !run.action.bookIDs.isEmpty {
+			try performAddBooksToCollection(driver: driver, store: store, run: run, collection: name, ids: run.action.bookIDs)
+		}
+	}
+
+	private func performRemoveCollection(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
+		let name = try normalizedCollectionName(&run.action)
+		run.report()
+		let existing = (try? store.collectionNames()) ?? []
+		guard existing.contains(name) else {
+			throw EngineError.general("No collection named \"\(name)\" exists.")
+		}
+		try driver.resetToLibrary()
+		guard let allCollections = driver.sidebarItem(label: "All collections") else {
+			throw EngineError.general("The All collections control was not found.")
+		}
+		_ = driver.press(allCollections)
+		Thread.sleep(forTimeInterval: 1.4)
+		var tile: AXUIElement?
+		for _ in 0..<12 {
+			try driver.checkAbort()
+			tile = driver.collectionTile(named: name)
+			if tile != nil { break }
+			guard let grid = driver.findGrid() else { break }
+			_ = AXUIElementPerformAction(grid, "AXScrollDownByPage" as CFString)
+			Thread.sleep(forTimeInterval: 0.45)
+		}
+		guard let tile else {
+			if let library = driver.pressableElement(identifier: "OOBAppChrome.library") { _ = driver.press(library) }
+			throw EngineError.general("Collection \"\(name)\" was not found in All collections.")
+		}
+		_ = AXUIElementPerformAction(tile, "AXShowMenu" as CFString)
+		Thread.sleep(forTimeInterval: 0.9)
+		guard let removeItem = driver.pressableButton(label: "Remove Collection") ?? driver.pressableElement(identifier: "RemoveCollectionAction") else {
+			throw EngineError.general("Kindle offered no Remove Collection item for \"\(name)\".")
+		}
+		_ = driver.press(removeItem)
+		Thread.sleep(forTimeInterval: 0.9)
+		guard let deleteButton = driver.pressableButton(label: "Delete") else {
+			throw EngineError.general("The Delete Collection confirmation did not appear.")
+		}
+		_ = driver.press(deleteButton)
+		let removed = waitForDatabase(store, timeout: 6) { _, names in !names.contains(name) }
+		Thread.sleep(forTimeInterval: 0.5)
+		if let library = driver.pressableElement(identifier: "OOBAppChrome.library") { _ = driver.press(library) }
+		guard removed else {
+			throw EngineError.general("Kindle did not remove the collection \"\(name)\".")
+		}
+	}
+
+	// MARK: - automated reading collections
+
+	/// Add or remove books for a collection. Returns failure descriptions and reports progress counts.
+	private func updateMembership(driver: KindleDriver, store: LibraryStore, collection: String, ids: [String], member: Bool, onProgress: (Int) -> Void) throws -> [String] {
+		guard !ids.isEmpty else { return [] }
+		var failures: [String] = []
+		var processed = 0
+		try visitTargets(driver: driver, store: store, targets: ids, onMissing: { id in
+			failures.append("\(id) (not found)")
+			processed += 1
+			onProgress(processed)
+		}, visit: { id in
+			try driver.checkAbort()
+			let result = try toggleCollectionInOpenMenu(driver: driver, store: store, bookID: id, collection: collection, expectMember: member)
+			if result.outcome != .done { failures.append("\(id) (\(result.message ?? "failed"))") }
+			processed += 1
+			onProgress(processed)
+		})
+		return failures
+	}
+
+	private func performMaintainCollections(driver: KindleDriver, store: LibraryStore, run: ActionRun) throws {
+		func note(_ text: String) {
+			run.action.progressNote = text
+			run.report()
+		}
+		guard let books = try? store.load() else {
+			throw EngineError.general("The Kindle library database could not be read.")
+		}
+		let existing = Set((try? store.collectionNames()) ?? [])
+		let plans = SmartCollectionPlanner.plans(books: books, existingCollectionNames: existing)
+		var failures: [String] = []
+		for plan in plans where !plan.isEmpty {
+			try driver.checkAbort()
+			if plan.create {
+				note("Creating collection \"\(plan.collection)\"")
+				if (try? createEmptyCollection(driver: driver, store: store, name: plan.collection)) != true {
+					failures.append("create \(plan.collection)")
+					continue
+				}
+			}
+			if !plan.add.isEmpty {
+				note("Adding to \"\(plan.collection)\": 0/\(plan.add.count) books")
+				let addFailures = try updateMembership(driver: driver, store: store, collection: plan.collection, ids: plan.add, member: true) { count in
+					note("Adding to \"\(plan.collection)\": \(count)/\(plan.add.count) books")
+				}
+				if !addFailures.isEmpty { failures.append("add \(plan.collection): \(addFailures.count) failed") }
+			}
+			if !plan.remove.isEmpty {
+				note("Removing from \"\(plan.collection)\": 0/\(plan.remove.count) books")
+				let removeFailures = try updateMembership(driver: driver, store: store, collection: plan.collection, ids: plan.remove, member: false) { count in
+					note("Removing from \"\(plan.collection)\": \(count)/\(plan.remove.count) books")
+				}
+				if !removeFailures.isEmpty { failures.append("remove \(plan.collection): \(removeFailures.count) failed") }
+			}
+		}
+		run.action.progressNote = nil
+		if !failures.isEmpty {
+			throw EngineError.general("\(failures.count) collection steps failed: \(failures.prefix(3).joined(separator: "; ")).")
 		}
 		run.report()
 	}

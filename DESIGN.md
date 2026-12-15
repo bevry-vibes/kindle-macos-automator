@@ -13,7 +13,9 @@ The app gives the user one table of every Kindle for Mac library item, a toolbar
 Goals:
 
 - Show all library items with the columns ID, Title, Author, Series, Downloaded, Type, and Collections.
-- Queue actions from the toolbar: Download, Remove Download, Mark as Unread, and Select in Kindle. Add to Collection, Remove from Collection, and Mark as Read are visible but disabled until their follow-up work starts.
+- Queue actions from the toolbar: Download, Remove Download, Mark as Unread, Select in Kindle, Add to Collection, Remove from Collection, Create Collection, and Remove Collection. Mark as Read is visible but disabled until its follow-up work starts.
+- Choose which rows to act on with Select, Only, and Unselect pull-down menus. Only selects the matches and clears every other selected row.
+- Maintain the Unread, Reading, Read, and Finished collections automatically when the user ticks one checkbox in the View menu. It is off by default.
 - Queue actions from the CLI. Return JSON with `--json` and stream queue events with `queue watch`.
 - Use one engine. Only the app process drives the Kindle UI.
 - Do nothing by default. Launch, refresh, and quit never touch the Kindle UI. Only a queue action does.
@@ -22,7 +24,8 @@ Goals:
 Non-goals for this version:
 
 - Reading books, removing DRM, or managing a Kindle device.
-- Collection edits and Mark as Read.
+- Mark as Read.
+- Automatic genre collections and curated external reading lists. Section 7 records the design considerations.
 - An MCP server.
 - Windows or Linux support.
 
@@ -31,12 +34,12 @@ Non-goals for this version:
 | Component | Target | Role |
 | --- | --- | --- |
 | App | `KindleMacOSAutomator` executable in `Kindle macOS Automator.app` | AppKit owns the app lifecycle, menus, and windows. SwiftUI with Observation draws the window content. `ControlServer` listens on the local socket. |
-| Core | `KindleAutomatorCore` library | `Book`, `LibraryStore`, queue models, `SelectionRules`, `ActionCounts`, `BookFilter`, the control protocol, `LineSocket`, `LineSocketServer`, and `AppLog`. |
+| Core | `KindleAutomatorCore` library | `Book`, `LibraryStore`, queue models, `SelectionRules`, `ActionCounts`, `BookFilter`, `SelectionCriterion`, `SelectionMode`, `SmartCollection`, `SmartCollectionPlanner`, the control protocol, `LineSocket`, `LineSocketServer`, and `AppLog`. |
 | Engine | `KindleAutomatorEngine` library | `KindleAccess` (per-target Accessibility), `KindleDriver` (Accessibility), `EscapeMonitor` (event tap), `KindleScreenshot` (ScreenCaptureKit), `Speaker` and `Announcer` (say-voice), and `AutomatorEngine` (action execution). |
 
 ### State flow
 
-`AppModel` is the single `@MainActor @Observable` source of truth. It holds `books`, `selection`, `sortOrder`, `queue`, `selectedQueueActions`, `isPaused`, `voiceEnabled`, and status values.
+`AppModel` is the single `@MainActor @Observable` source of truth. It holds `books`, `selection`, `sortOrder`, `queue`, `selectedQueueActions`, `isPaused`, `voiceEnabled`, `maintainSmartCollections`, and status values.
 
 - Views read `AppModel` through `@Environment(AppModel.self)`. A count, table cell, or queue line updates because its source value changed. Views hold no copies of model data.
 - The toolbar counts are computed from the table selection: `ActionCounts(selected: selectedBooks)`.
@@ -72,7 +75,8 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 | Downloaded | `ZRAWBOOKSTATE`: 0 cloud only, 1 downloading, 3 downloaded. The column shows Yes, No, Downloading, or Unknown. |
 | Type | `ZRAWISDICTIONARY=1` or `ZRAWBOOKTYPE=16` gives Dictionary. Otherwise 10 and 19 give Book, 11 gives Sample, 13 gives Document, and 17 gives Audiobook. |
 | Collections | `ZCOLLECTIONITEM` joins `ZCOLLECTIONV2.ZNAME`. Values are de-duplicated and sorted with `localizedStandardCompare`, so numbers sort by value. |
-| Unread | `ZRAWISUNREAD=1`. It drives the Mark as Unread count and skip rule. |
+| Unread | `ZRAWISUNREAD=1`. It drives the Mark as Unread count and skip rule, and the Unread and Read reading collections. |
+| Reading progress | `ZRAWCURRENTPOSITION / ZRAWMAXPOSITION`, clamped to 0 through 1. It is nil when the maximum is zero. It drives the Reading and Finished reading collections. |
 
 ### Action rules
 
@@ -82,6 +86,11 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 | Remove Download | Selected items with state downloaded. | Open each book's menu, press Remove Download, then wait for the database state to become cloud only. |
 | Mark as Unread | Selected items that are not already unread. | Open each book's menu, press Mark as Unread, then confirm the unread flag. |
 | Select in Kindle | Every selected item. | Cmd-click cells with synthetic input events and leave the selection in place. This needs input-event access, so it runs only when `CGPreflightPostEventAccess()` is true. With Kindle-only Accessibility it fails with a clear message. |
+| Add to Collection | Selected items not already in the target collection. The menu lists every collection with its applicable count and disables collections with a count of 0. | Open each book's menu with AXShowMenu, press Add to Collection, press the collection row in the sheet, press Done, then wait for the database to show the membership. |
+| Remove from Collection | Selected items in the target collection. The menu lists every collection with its applicable count and disables collections with a count of 0. | Same Add to Collection sheet flow, which toggles membership. Pre-checks skip books that are not in the collection, then confirms the membership is gone. |
+| Create Collection | The Create Collection menu has Create Empty Collection and Create from Selection. | Press Add new in the library sidebar, set the collection name field through Accessibility, press Create, wait for the collection in the database, and dismiss the Add Items to Collection picker that Kindle opens for a new collection. Create from Selection then runs the Add to Collection flow for each selected book. |
+| Remove Collection | The Remove Collection menu lists every collection. A confirmation alert runs first. | Open All collections from the library sidebar, find the collection tile, show its menu with AXShowMenu, press Remove Collection, press Delete in the confirmation sheet, then wait for the collection to leave the database. |
+| Maintain Reading Collections | One View menu checkbox. Off by default. | Plan create, add, and remove steps for Unread, Reading, Read, and Finished from the database, then run the Create Collection and membership flows. See Reading collections below. |
 
 - Series members sit in a series view, not in the main library grid. For per-book menu actions the engine presses the series cell with AXPress, handles its members inside the series view, then presses `OutOfBookNavigationBar.BackButton`.
 - Inside a series view, never send Escape and never press the Library button. Both exit the series.
@@ -103,6 +112,11 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 - Pending: `Queued: Download 5 books: id1, id2, id3, id4, id5`
 - Running: `Downloading 3/5 remaining books: id3, id4, id5`. The first number is the count of books without a result. The second number is the original total. The listed IDs are the remaining books.
 - Finished: `Downloaded 5/5 books.`, `Downloaded 4/5 books. Skipped: id1 (Already downloaded).`, `Downloaded 4/5 books. Failed: id2 (Not found in Kindle library).`, or `Cancelled: ...`.
+- Collection actions name the collection in quotes:
+  - Pending: `Queued: Add to Collection "test" 2 books: id1, id2`. Running: `Adding to collection "test" 1/2 remaining books: id2`. Finished: `Added to collection "test" 2/2 books.`
+  - Create: `Queued: Create collection "New Shelf"`, or `Queued: Create collection "New Shelf" with 2 books: id1, id2` when books are chosen. Running: `Creating collection "New Shelf"`. Finished: `Created collection "New Shelf".` or `Created collection "New Shelf" 2/2 books.`
+  - Remove collection: `Queued: Remove collection "Old Shelf"`, `Removing collection "Old Shelf"`, and `Removed collection "Old Shelf".`
+  - Maintain: `Queued: Maintain reading collections (Unread, Reading, Read, Finished)`. While running, a progress note names the collection and count, such as `Adding to "Unread": 3/12 books`. Finished: `Maintained reading collections.` or a failure message that lists the failed steps.
 
 ### Announcements
 
@@ -116,6 +130,8 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 - Socket: `~/Library/Application Support/Kindle macOS Automator/control.sock`, mode 0600. No network port.
 - Transport: one JSON request line, one JSON response line. `queue.watch` keeps the connection open and writes a `QueueEvent` line on every queue change.
 - Commands: `status`, `books`, `refresh`, `enqueue`, `queue.list`, `queue.watch`, `queue.pause`, `queue.resume`, `queue.clear`, `wait`, `open`, `quit`.
+- `enqueue` accepts a `collection` field for the four collection actions. `create-collection` without book IDs creates an empty collection; with IDs it creates the collection and adds those books. `maintain-collections` is not accepted from the CLI; maintenance runs only from the app menu checkbox.
+- Raw developer diagnostics: `debug.tree` writes the Kindle Accessibility tree to the diagnostics folder. `debug.press`, `debug.type`, `debug.act`, and `debug.ax` press elements, set a text field, or perform an Accessibility action by identifier, label, or cell ID. They use the same 0600 socket, never touch the queue, and exist for exploring Kindle UI changes without adding a second helper app.
 - When the socket is absent, the CLI starts the installed app with `open -g -n <app> --args --background`. The app then uses the accessory activation policy and shows no window until someone calls `open`.
 - `wait` returns when the named action finishes or the queue is idle. A timeout of 0 waits without a limit.
 - CLI exit codes: 0 success, 1 an action failed or was cancelled, 2 usage error, 3 connection or app error, 4 timeout.
@@ -123,10 +139,27 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 ### Log, windows, and menus
 
 - Log file: `~/Library/Application Support/Kindle macOS Automator/log.txt`. Diagnostics such as Accessibility trees and failure screenshots go in the `diagnostics` folder beside it.
-- The View menu has Refresh Library (Command-R) and Show Log (Command-L). Show Log opens a separate window that streams the log file.
+- The View menu has Refresh Library (Command-R), Show Log (Command-L), and a Maintain Reading Collections (Unread, Reading, Read, Finished) checkbox. Show Log opens a separate window that streams the log file. The checkbox state persists in `UserDefaults`.
 - The Window menu has Show Main Window (Command-0). Closing the main window keeps the app and its queue alive. The Dock icon and the menu reopen the window.
-- Toolbar Select and Unselect are pull-down menus. Select has All, None, Read, Unread, Downloaded, Cloud, Type, and Collection. Unselect has All, Read, Unread, Downloaded, Cloud, Type, and Collection. Select adds matching rows to the selection. Unselect removes matching rows. The Type and Collection submenus list the values present in the library. The rules live in `SelectionCriterion`, so the CLI can reuse them.
+- Toolbar Select, Only, and Unselect are pull-down menus. Select has All, None, Read, Unread, Downloaded, Cloud, Type, and Collection. Only has the same items except None. Unselect has the same items except None. Select adds matching rows to the selection. Only replaces the selection with the matching rows, so it first clears everything else. Unselect removes matching rows. The Type and Collection submenus list the values present in the library. The rules live in `SelectionCriterion` and `SelectionMode`, and unit tests cover all three modes.
+- Toolbar Add to Collection and Remove from Collection are pull-down menus with one item per collection in the library, each showing the applicable count, such as `test (2)`. The count is the selected books not already in that collection for Add, and the selected books in that collection for Remove. Collections with a count of 0 are disabled.
+- Toolbar Create Collection opens a name prompt after choosing Create Empty Collection or Create from Selection. The name must not exist yet. A confirmation alert precedes Remove Collection from the menu that lists every collection. Book actions are queued; the app never edits a collection directly.
+- The toolbar is a horizontal scroll view, so the full set of buttons and menus stays reachable in a narrow window.
 - While the app runs it holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` assertions named "Kindle macOS Automator is running". Quitting releases both. This keeps macOS from locking while a queue runs, which also keeps a temporary Accessibility approval alive. The assertions appear in `pmset -g assertions`.
+
+### Automated reading collections
+
+- The View menu checkbox Maintain Reading Collections (Unread, Reading, Read, Finished) is the only switch. It is off by default. Turning it off removes pending maintenance actions and cancels a running one. Nothing runs while it is off.
+- Rules in `SmartCollection`, from Kindle database columns:
+  - Only full books count (`type == .book`, from `ZRAWBOOKTYPE` 10 and 19). Samples, documents, dictionaries, audiobooks, and other items stay out.
+  - **Unread**: `ZRAWISUNREAD = 1`.
+  - **Read**: `ZRAWISUNREAD = 0`.
+  - **Reading**: reading progress is above 0 and below 0.99.
+  - **Finished**: reading progress is at least 0.99.
+- Unread and Read follow the Kindle read flag. Reading and Finished follow reading progress. The two pairs are independent, so a book whose flag and progress disagree can appear in both, such as an unread-flagged book at 100% progress. That matches the data Kindle stores. Change the thresholds in one place, `SmartCollection`, if the user wants different rules.
+- `SmartCollectionPlanner` compares the desired members with `ZCOLLECTIONITEM` and returns create, add, and remove lists per collection. The engine runs them in order Unread, Reading, Read, Finished through the same create and membership flows as manual actions.
+- Name collision: if a collection with one of these names already exists, enabling the checkbox takes it over. The planner adds missing books and removes books that do not match the rule, which rewrites any manual collection with that name. This is why the checkbox is off by default and must not be enabled during testing without the user's request.
+- Retry guard: `AppModel` stores the signature of the last maintenance plan it attempted. It queues maintenance when the checkbox is on and no maintenance action is pending or running, the plan is not empty, and the signature differs from the last attempt. A successful run that leaves no work does not repeat. A new import, progress change, or collection edit changes the signature and queues another run. A failed run does not loop. Toggling the checkbox on clears the guard.
 
 ## 4. Hard-won lessons and revisions
 
@@ -214,6 +247,15 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 - Run selection and the menu press in one engine. Do not start a second helper to press the item. It may send Escape or press Close menu, which clears the selection.
 - If a selection is interrupted, start again from the cleared state. There is no reliable per-cell selected state to resume from.
 
+### Collection UI (Kindle 7.71)
+
+- **Add to Collection sheet.** Open a book's context menu with `AXShowMenu`, press the `Add to Collection` item (identifier ends in `AddToCollectionBookAction`), then wait for the sheet. The sheet has `OOBCollectionAddition.DoneButton` (Done) and `OOBCollectionAddition.AddButton` (Create New Collection). Its collection list is virtual: rows are `AXStaticText` elements about 384 by 31 points with the collection name as their description and both `AXPress` and `AXScrollDownByPage` actions. A row is not in the tree until it is scrolled into view. Scroll the list by performing `AXScrollDownByPage` on the first row, not on a scroll area. Pressing a row toggles membership immediately and the database updates before Done is pressed. Press Done when finished. Confirm the toggle in the database and fail the book if it did not change.
+- **New collection in the sheet.** `OOBCollectionAddition.AddButton` opens an Add to New Collection dialog with a text field, Add, and Cancel. The app does not use this path: it creates the collection first and then adds books, so empty and from-selection creation share one flow and failures are easier to report.
+- **Create empty collection.** In the library view, the sidebar has an `Add new` item (pressable `AXStaticText`). Pressing it opens a Create New Collection dialog with a text field and Create and Cancel buttons. Set the field value through `kAXValueAttribute` on the `AXTextField`, then press Create. After a new collection is created, Kindle opens an `Add Items to Collection: <name>` picker (heading, a Cancel button, and its own item list). Dismiss it by pressing Cancel before doing anything else. Wait for the database to list the collection before reporting success.
+- **Remove collection.** From the library view, press the sidebar item `All collections`. Collection tiles are `AXButton` elements whose description looks like `<name>. Collection. <count> items`, and the tile grid may need paging. Perform `AXShowMenu` on the tile, press `Remove Collection` (identifier ends in `RemoveCollectionAction`), then press `Delete` in the Delete Collection? alert. Pressing the tile itself opens the collection. Wait for the database collection list to drop the name, then press `OOBAppChrome.library` to return to the library view. A leftover Add Items picker from a failed earlier step blocks the collection tiles: dismiss it with Cancel before looking for tiles.
+- **Browsing a collection.** Pressing the sidebar item whose description equals the collection name opens that collection. A collection view has buttons for Download Collection, Edit Collection, Add Book, and, for rename, Rename Collection (`LibraryCollectionDetailsView*` identifiers). Edit Collection shows Done and Remove. The app does not need collection browsing for membership actions because the Add to Collection sheet is enough.
+- Collection names can contain spaces. Match the exact name in the sheet rows, and for tiles match the prefix `<name>. Collection.`.
+
 ### Speech on macOS 27.3
 
 - `AVSpeechSynthesizer.write` on macOS 27.3 can deliver all audio buffers and then never deliver the final zero-frame buffer. say-voice waited for that buffer until its 120 second timeout. say-voice now treats a one second gap after audio as the end of the utterance. This app pins say-voice at revision 8db07ca and bundles the generated script.
@@ -247,7 +289,7 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 | Decision | Reason | Reopen when |
 | --- | --- | --- |
 | SwiftUI views with Observation, AppKit windows and menus | One observable model feeds all views. AppKit keeps window reopen and background launch simple. | The table needs features that SwiftUI cannot give, or a cross-platform UI becomes a goal. |
-| Custom-drawn toolbar row inside the window | Counts change with the table selection, and nine items with counts fit better in their own row. | A native toolbar can show the same labels without crowding. |
+| Custom-drawn toolbar row inside the window | Counts change with the table selection, and buttons with live counts and pull-down menus fit better in a scrollable row than in a native toolbar. | A native toolbar can show the same labels without crowding. |
 | One app process owns the engine; the CLI uses a local socket | Two engines would fight over the Kindle window and selection. CLI actions appear in the GUI queue. | Never, unless Kindle gains a supported local API. |
 | Unix domain socket in Application Support, mode 0600 | Local-only, no network listener, no port conflicts. | An MCP server or sandbox requires another transport. |
 | Queue in memory only | No action starts after launch without a new request. | The user asks to resume a queue across restarts. |
@@ -257,14 +299,35 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 | Series from `ZGROUP` and `ZGROUPITEM`, with a discovered-series fallback | The database has the membership list without touching Kindle. The grid still gets the final word. | Kindle stores series only in the UI again. |
 | Per-book context menus for Download, Remove Download, and Mark as Unread | Works with Kindle-only Accessibility, needs no synthetic input, and has no selection state to lose. | Kindle removes a menu item, or bulk selection becomes available without input events. |
 | Select in Kindle needs input-event access | Synthetic clicks are blocked under per-target Accessibility on macOS 27.3. | Apple adds per-target event posting, or the user grants Override System Protections. |
+| Collection membership through the per-book Add to Collection sheet | Works with Kindle-only Accessibility, avoids selection limits, toggles through one sheet, and the database confirms every change. | Kindle exposes a direct collection action or bulk collection editing. |
+| Collection creation and removal through sidebar and All collections menus | Pure Accessibility, verified against the database, and no synthetic input is needed. | Kindle changes the sidebar or collection tile menus. |
+| Create from Selection creates first, then adds books | One creation path, clear errors, and the same membership engine as manual Add to Collection. | The Add to New Collection sheet becomes faster or more reliable than the sidebar path. |
+| Only, Select, and Unselect share `SelectionMode` in Core | One testable definition for union, replacement, and subtraction. | Selection rules gain another operation. |
+| Automated reading collections are opt-in and off by default | Taking over an existing collection with the same name rewrites the user's manual membership. A single checkbox fits the request and keeps every other launch untouched. | Never make it run without the user's click. |
+| Rules for Unread, Reading, Read, and Finished come from the read flag and reading progress | Both signals exist in the Kindle database with no extra metadata, and allow clear, documented thresholds. | The user wants other boundaries, or Kindle stops updating the columns. |
+| Developer diagnostics over the local control socket | The socket is local and 0600. Tree dumps and element presses speed up Kindle UI discovery without a separate helper app. | The socket gains remote access or Kindle exposes a supported API. |
 
 ## 7. Open items and follow-ups
 
-- Collection edits: Add to Collection and Remove from Collection. The toolbar buttons and counts exist but are disabled. The engine labels need live verification before release.
 - Mark as Read: the toolbar button and count exist but are disabled.
+- Automated reading collections: the rules and planner have unit tests. Live verification is still needed with a library that has no manual collection with a matching name, and the user should confirm the rules and thresholds before enabling the checkbox.
 - Verify the per-book menu engine live: Download, Remove Download, and Mark as Unread against a Kindle window, including any confirmation dialog.
 - Select in Kindle works only when input-event access is present. Document the override option or find a pure-Accessibility selection path if Apple adds one.
 - MCP server: `kindle-macos-automator mcp` over stdio, forwarding `books_list`, `enqueue_action`, `queue_status`, and `queue_wait` to the same socket.
 - CI workflow: `swift build` and `swift test` on the pinned Xcode image, plus a bundle build check.
 - Release workflow: version bump, annotated tag with the changelog, and zipped app artifact with a checksum.
 - Confirm that a changed series list in the database is enough for every library, using the discovered-series fallback as the guard.
+
+### Consideration: automated genre collections
+
+- The Kindle database has no genre, subject, or BISAC column. `ZGROUP` holds series, not genres. The app cannot derive genres from the library alone, so genre collections are not viable as a pure database feature.
+- Genres need an outside source: a metadata service keyed by ASIN or title and author (for example Open Library or Google Books subjects), Amazon product details, publisher ONIX subject codes, or a user-curated mapping file. External lookups mean network access, rate limits, and matching mistakes, which conflicts with the app's current design of no network connections and local-only data.
+- A pragmatic follow-up is an opt-in local mapping file (ASIN or normalized title and author to genre names) that the user can fill or import from a script. A list-based planner would reuse the collection engine to keep one collection per mapped genre, with deduplication and a preview before applying. Keep this out of the current version until the user wants to curate or import the metadata.
+
+### Consideration: Adler collections
+
+- **How to Read a Book reading list** (Adler and Van Doren, 1972) is a curated list of recommended titles and authors, with some entries that are essays or chapters rather than whole books.
+- **Great Books of the Western World** is a 54-volume set of works by many authors. Many volumes collect multiple works, so one Kindle title rarely maps one-to-one to one volume, and editions vary.
+- **A Syntopicon** is the two-volume index of great ideas that opens the Great Books set. It is a reference index, not a reading list, and few readers own it as Kindle titles. It probably does not need its own maintained collection; if the owner has those volumes on Kindle, they can join a Great Books collection or stay out.
+- Kindle has no metadata for any of these lists. Implementation needs a static curated bibliography in the repo or user data (title, author, optional ASIN, list membership, notes) and a matcher that maps entries to Kindle library books by normalized title and author, with an ASIN override when an edition title differs. Matching should run against the local library only and report unmatched entries rather than guessing.
+- Best shape: one list-based planner over three separate curated lists, reusing the automated collection engine. Each list becomes its own collection (`How to Read a Book`, `Great Books`, optional `Syntopicon`) because the lists overlap and users browse them for different reasons; Kindle collections are tags, not folders, so overlap costs nothing. Keep creation and maintenance opt-in like the reading collections, and offer a one-shot create-from-list action instead of silently creating collections. A combined Adler collection adds little unless the owner wants one checklist, in which case it can be a fourth list built from the union.

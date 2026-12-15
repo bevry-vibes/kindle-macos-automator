@@ -207,3 +207,78 @@ It also crashed, logs at ~/Downloads/kma1.log
 
 Change the select buttons into "select" and "unselect" buttons/controls/whatever that when clicked will then have a menu list show up where they can select all, none, read, unread, downloaded, cloud, type: ..., collection: ...
 where type and collection are submenus
+
+---
+
+# response
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a6f0c31001vq3mx7jS4euIge", "time": "2026-12-15T16:00:27.715Z" }
+```
+
+All three items are done, and the live checks passed. Heads-up: it is now just past midnight, so the temporary "Allow Until Tomorrow" grant for Kindle may lapse. Set Kindle to **At Any Time** in the Choose Apps info panel to avoid approving it again.
+
+## 1. Stay awake while running
+
+- New `PowerAssertion.swift` holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` assertions named "Kindle macOS Automator is running" (`caffeinate -d -i` behaviour).
+- Acquired on launch, released in `shutdown()` on quit.
+- Verified with `pmset -g assertions`: 2 assertions while running, 0 after `kindle-macos-automator quit`, and the log shows `power assertions released`.
+- The app is open now and holds the assertions. Quit it (⌘Q or `kindle-macos-automator quit`) to release them.
+
+## 2. Crash `~/Downloads/kma1.log`
+
+That report is the 22:58 crash: a Swift exclusivity violation (`SIGABRT`) in the old engine's inout `action` captured by the progress closure. It was already fixed in `38de249` by moving action state into a reference-type `ActionRun`. No crash reports exist since (only the 22:58 one), and all runs after the fix, including the live checks below, completed normally.
+
+## 3. Select and Unselect menus
+
+- The Select All / Select None buttons are replaced by **Select ▾** and **Unselect ▾** pull-down menus:
+  - **Select:** All, None, Read, Unread, Downloaded, Cloud, Type ▸, Collection ▸
+  - **Unselect:** All, Read, Unread, Downloaded, Cloud, Type ▸, Collection ▸
+- The Type submenu lists the types present in the library. The Collection submenu lists the collection names present, sorted alphanumerically.
+- Select adds matching rows to the table selection; Unselect removes them. The rules live in `SelectionCriterion` and `BookCatalog` in Core with unit tests (17 tests pass).
+
+## Live verification (Kindle-only Accessibility, macOS 27.3)
+
+- **Mark as Unread:** pressed via the book's Accessibility menu; the menu then showed Mark as Read instead of Mark as Unread. Pressing it again now reports `Skipped (Already unread)`.
+- **Remove Download:** pressed via the book's menu; database state went 3 → 0, action `Removed download 1/1 books.`
+- **Download:** pressed "Download"; database state went 0 → 3 in a few seconds, action `Downloaded 1/1 books.`
+- **Speech:** the say-voice fix (upstream commit `8db07ca`, pushed) makes intro and outro speak and finish; a quiet run took 11 s, including speech.
+- **Select in Kindle:** still cannot work under Kindle-only access because macOS blocks synthetic clicks. It fails fast with a clear message. One possible future path: the book context menu offers "Select Multiple Items".
+- Note: the local database's unread flag did not change after Mark as Unread, so the engine detects "already unread" from the menu label (Mark as Read present) instead.
+
+## Pushed
+
+- `bevry-vibes/kindle-macos-automator` `main` (5 commits, clean tree): app, CLI, engine, docs, tests, plan with pruned transcript companion.
+- `bevry-vibes/say-voice` `8db07ca`: macOS 27.3 speech completion fix.
+- `bevry-vibes/skills` `059c155`: `automate.md` macOS 27.3 permission rules.
+- `bevry-vibes/macos-tcc` `7df80d0`: README/DESIGN macOS 27 notes, with follow-ups for per-target helpers and reset script names.
+- Original project memory note records the new repo and macOS 27.3 lessons; its docs and the `kindle-download-sweep` skill still reference the old helper and should be retired when you are ready.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a7c5cf60015AdETIMGgN3h5H", "time": "2026-12-15T16:15:00.456Z" }
+```
+
+add a button/menu between select and unselect called, only - which when clicked, only selects those - so it does an unselect-none then select of the only thing
+
+add the ability to add and remove from a collection, also after remove from collection button, make a "create collection" menu/button (with subitems, create empty collection, and create from selection) where I can type the name of a collection, and it makes that in the kindle app - also add next to it a "remove collection" menu/button where it hast he collection list and I can remove a collection - when testing these, do not modify my existing collections, - I've made a `test` collection for you to get started
+
+funnily enough, when browsing a collection, the kindle menubar changes to "download all from collection", "edit/select the items in the collection", "rename the collection", and "add items to the collection"
+
+maintain automated collections for "Unread", "Reading", "Read", "Finished" - the creation and maintenance of these should be a single checkbox in our app window's menubar
+
+then consider the viability to automate collections for genres of books - don't do this yet, just consider it
+
+and finally, consider an automate collection for all books in the how to read a book reading list
+https://en.wikipedia.org/wiki/How_to_Read_a_Book#Reading_list_(1972_edition)
+
+another for Adler's great books
+https://en.wikipedia.org/wiki/Great_Books_of_the_Western_World
+
+and another for Adler's syntopicon:
+https://en.wikipedia.org/wiki/A_Syntopicon
+
+just consider the best way to implement those adler collections, or whether they just make sense to be a single automated collection

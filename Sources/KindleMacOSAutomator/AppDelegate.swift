@@ -4,6 +4,7 @@ import KindleAutomatorCore
 /// AppKit application lifecycle, menus, and window commands.
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
 	private let model = AppModel.shared
+	private var maintainItem: NSMenuItem?
 
 	func applicationDidFinishLaunching(_ notification: Notification) {
 		model.onShowMainWindow = {
@@ -63,6 +64,11 @@ import KindleAutomatorCore
 		refreshItem.target = self
 		let logItem = viewMenu.addItem(withTitle: "Show Log", action: #selector(showLog(_:)), keyEquivalent: "l")
 		logItem.target = self
+		viewMenu.addItem(.separator())
+		let maintainItem = viewMenu.addItem(withTitle: "Maintain Reading Collections (Unread, Reading, Read, Finished)", action: #selector(toggleMaintainCollections(_:)), keyEquivalent: "")
+		maintainItem.target = self
+		maintainItem.state = model.maintainSmartCollections ? .on : .off
+		self.maintainItem = maintainItem
 		viewMenuItem.submenu = viewMenu
 		mainMenu.addItem(viewMenuItem)
 
@@ -91,5 +97,10 @@ import KindleAutomatorCore
 
 	@objc private func showMainWindow(_ sender: Any?) {
 		WindowCoordinator.shared.showMainWindow()
+	}
+
+	@objc private func toggleMaintainCollections(_ sender: Any?) {
+		model.maintainSmartCollections.toggle()
+		maintainItem?.state = model.maintainSmartCollections ? .on : .off
 	}
 }
