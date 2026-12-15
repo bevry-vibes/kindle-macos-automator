@@ -42,3 +42,12 @@ Move the Kindle for Mac download automation into its own public repository as a 
 - Live verification of Remove Download labels and any confirmation dialog.
 - MCP server over stdio.
 - CI and release workflows.
+
+
+## status (2026-12-15 night)
+
+- Built, signed, installed, and tested. 17 unit tests pass.
+- Live checks passed on macOS 27.3 with Kindle-only Accessibility: library load (549 books), Mark as Unread via the per-book menu, Remove Download (state 3 to 0), Download (state 0 to 3), speech intro and outro via the bundled say-voice script, and power assertions active while running and released on quit.
+- macOS 27.3 findings and revisions are recorded in [DESIGN.md](../DESIGN.md): Files & Folders for the Kindle container, per-target Accessibility through Choose Apps (set At Any Time), no synthetic input under Kindle-only access, per-book Accessibility menus for the three actions, say-voice idle completion fix (revision 8db07ca), and the stay-awake assertion while running.
+- Select in Kindle needs input-event access (System & App Protection Override). It fails with a clear message under Kindle-only access. A future path is the Select Multiple Items context menu item.
+- Open follow-ups: MCP server, CI and release workflows, collection edits, Mark as Read, and a pure-Accessibility selection path.

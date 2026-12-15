@@ -44,3 +44,166 @@ have a menubar option for opening a streaming log in a new window
 4. ok
 5. ok, nd yeah, include samples, documents, etc. - we want to download them, why wouldn't we?
 6. repo is good, bundle should be `com.bevry.` NOT `com.balupton.`
+
+---
+
+# response
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_279e575d5001bnqjv3s033RI0X", "time": "2026-12-15T13:30:10.779Z" }
+```
+
+The updated build is ready to sign, and macOS is again waiting on the keychain dialog for **codesign** to use the "Bevry Self-Signing" key.
+
+While you are at the screen, two approvals are needed:
+
+1. **Keychain dialog (now):** allow `codesign` to use the key. If an **Always Allow** button is shown, use it. If it asks for your login password, that also works. To stop these prompts for future builds, you can run this once in Terminal and enter your login password at the prompt:
+   ```sh
+   security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db
+   ```
+2. **Next, when I launch the app:** macOS 27 does not let one app read another app's container without consent. The first launch will ask **"Kindle macOS Automator would like to access data from other apps"** (App Data). Allow it. The Kindle library database lives inside the Kindle container, so the table cannot load without this grant. I changed the database open to go straight to SQLite so that this prompt appears properly.
+
+What I found since the last message:
+
+- The signed app installed and launched in the background, and the CLI (`--version`, `status`) works through the symlink.
+- The CLI auto-launch, socket, queue, wait, and quit paths work against the installed app.
+- Permission status reports Accessibility, Input Monitoring, and Screen Recording as not granted for the new bundle id, as expected for a fresh app.
+- Library load failed inside the signed app because of the App Data block above (the `access()` pre-check never triggered the prompt). That check is removed; after approval the app opens SQLite directly and macOS can show the consent prompt.
+
+Once you approve the keychain dialog, the background build finishes the install and I continue with the live checks.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_279ebc053001t9PNoxRwXdmjUV", "time": "2026-12-15T13:37:03.077Z" }
+```
+
+unplugged and replugged their hub, they are now mounted again
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_279ef787e001pREwA3zIoJ5pUC", "time": "2026-12-15T13:41:18.548Z" }
+```
+
+Note that today we did update to macOS 27.3, which redid a lot of its TCC stuff, so macos-tcc and automate.md and their downstreams may require updating for the modern conventions.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_279f3a85d001ehFdAW20Plnsmv", "time": "2026-12-15T13:45:41.233Z" }
+```
+
+you do not need full disk access for this, just Files & Folders access for the specific files/folders (parent dir) that you need.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_279fa30d8001ily2YzTjaONL7g", "time": "2026-12-15T13:52:49.387Z" }
+```
+
+I clicked "Open Files & Folders" and it opened the settings pane, but I still had to manually find it in the list and then add it to the permissiosn (perhaps that is normal to have to scroll myself to its entry) - however, it did not detect the change, it should poll for the change
+
+the "Request Permissions" button has done nothing
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a0100040018uyiouxRFhfPHR", "time": "2026-12-15T14:00:15.790Z" }
+```
+
+the "request permissions" is now opening the correct tab, but it should default to only wanting to control Kindle.app rather than the whole system - see if that is possible to prefill or just request Kindle.app
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a079d4400186r0rWCzkqUgct", "time": "2026-12-15T14:07:29.493Z" }
+```
+
+still empty, so no defaults - this is after closing system preferences, then clicking request permissions again
+
+---
+
+# response
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a0f0d78001qAh6NTYV6ssSV4", "time": "2026-12-15T14:15:36.580Z" }
+```
+
+Prefill is not possible on macOS 27.3, and the logs show why.
+
+**What the system does with our request**
+
+- Our app now sends the target-specific request (`kTCCServiceAccessibilityPerTarget` for `com.amazon.Lassen`, prompt requested).
+- tccd answers `Denied (Service Policy)`, and the prompt helper `universalAccessAuthWarn` logs `phase=notEntitled` and `phase=recentlyDenied`. On macOS 27.3, the Accessibility prompt is suppressed for apps without an Apple prompting entitlement. The system only adds the app to **Recently Requested**.
+- The `Choose Apps` sheet is therefore empty, with a **+** button, and there is no public API or Info.plist key to prefill it. Our request can name Kindle for Mac, but macOS does not turn that into a preselected row.
+
+**What I changed**
+
+- **Request Permissions** now shows an alert with the exact steps before opening the Accessibility pane:
+  1. Click **+** and choose `Kindle macOS Automator.app` (under Recently Requested).
+  2. Click **Choose Apps** — do not click **Override System Protections**.
+  3. In the **Choose Apps** sheet, click **+** and choose **Kindle** (`Amazon Kindle.app`).
+  4. Set access to **At Any Time** (or **Ask First**) and click **Done**.
+- The app still checks only the Kindle-for-Mac target, so the permission stays scoped to Kindle. It polls every second and will pick up access as soon as Kindle is added, without a relaunch.
+- `README.md` and `DESIGN.md` record the macOS 27.3 finding and these steps.
+
+**What to do in the sheet on your screen**
+
+Click the **+** in the empty `Choose Apps` sheet and pick **Kindle** (`/Applications/Amazon Kindle.app`), set it to **At Any Time**, then **Done**. After that, click **Request Permissions** once more; it will open the **Input Monitoring** pane for the Escape key listener. Also start **Kindle for Mac** so I can run the live action checks.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a125291001bI36kQ9bvaq9e3", "time": "2026-12-15T14:19:11.011Z" }
+```
+
+Still blank.
+
+> On macOS 27.3, the Accessibility prompt is suppressed for apps without an Apple prompting entitlement. The system only adds the app to Recently Requested.
+
+How do I get that entitlement.
+
+
+That instruction window should persist during the flow. It shouldn't have a button, but be like a help window. The "Request Permissions" should be what opens system preferences and the help instructions window.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a1874e7001eNMeXVNJ5Xo4WQ", "time": "2026-12-15T14:25:53.014Z" }
+```
+
+okay, followed the steps, that was way better
+
+strangely, I got this - why is it restricted until tomorrow?
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a67f264001uDw2U0peu16H2Z", "time": "2026-12-15T15:52:42.381Z" }
+```
+
+Make it so when Kindle macOS Automator is running, it uses caffeniate or whatever the api is, to prevent the computer from locking - just remember to close it once you are done.
+
+It also crashed, logs at ~/Downloads/kma1.log
+
+Change the select buttons into "select" and "unselect" buttons/controls/whatever that when clicked will then have a menu list show up where they can select all, none, read, unread, downloaded, cloud, type: ..., collection: ...
+where type and collection are submenus
