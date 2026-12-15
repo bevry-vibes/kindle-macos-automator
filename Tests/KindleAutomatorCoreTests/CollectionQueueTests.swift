@@ -57,4 +57,10 @@ import Testing
 		#expect(counts.addToCollection == 2)
 		#expect(counts.removeFromCollection == 1)
 	}
+
+	@Test func maintenanceTextNamesOnlyAutomatedCollections() {
+		let maintain = QueuedAction(kind: .maintainCollections, bookIDs: [])
+		#expect(maintain.progressText == "Queued: Maintain reading collections (Unread, Reading, Read)")
+		#expect(!maintain.progressText.contains("Finished"))
+	}
 }

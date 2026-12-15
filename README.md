@@ -7,7 +7,7 @@ A native macOS app and command-line client to manage the Kindle for Mac library.
 - **Toolbar:** Download [n], Remove [n] Downloads, Add [n] to Collection, Remove [n] from Collection, Create Collection, Remove Collection, Mark [n] as Read (future), Mark [n] as Unread, **Select**, **Only**, and **Unselect** menus, and Select [n] in Kindle. Each count applies to the current table selection. The Select, Only, and Unselect menus list All, Read, Unread, Downloaded, Cloud, and the Type and Collection submenus; Select also lists None.
 - **Select, Only, Unselect:** Select adds matching books to the selection, Only replaces the selection with the matching books, and Unselect removes matching books from the selection.
 - **Collections:** Add to Collection and Remove from Collection open a menu of every collection with the applicable count. Each item queues the change, and the engine toggles the book through Kindle's Add to Collection sheet, confirming every change in the library database. Create Collection offers Create Empty Collection and Create from Selection with a name prompt. Remove Collection lists every collection and asks for confirmation before deleting it. Existing collections are never touched unless you queue an action for them.
-- **Automated reading collections:** View > Maintain Reading Collections (Unread, Reading, Read, Finished) is one checkbox, off by default. When on, the app creates and updates those four collections to match Kindle's read flag and reading progress. Enabling it takes over any collection that already has one of those names, so check your collections first.
+- **Automated reading collections:** View > Maintain Reading Collections (Unread, Reading, Read) is one checkbox, off by default. When on, the app creates and updates those three collections to match Kindle's read flag and reading progress. **Finished is not automated:** your manual Finished collection is never touched. Enabling the checkbox takes over any collection already named Unread, Reading, or Read, so check your collections first.
 - **Table:** ID, Title, Author, Series, Downloaded, Type, and Collections. Click a header to sort. Command-click or Shift-click to select rows.
 - **Queue drawer:** Pause Queue, Clear Queue, Clear [n] Actions, Select All, and Select None. Each queued action shows live progress, for example `Downloading 3/5 remaining books: id3, id4, id5`.
 - **Log window:** View > Show Log (Command-L) opens a window that streams the app log.
@@ -63,13 +63,13 @@ Mark as Read is a visible placeholder for follow-up work. It stays disabled.
 
 ### reading collections
 
-The View menu checkbox **Maintain Reading Collections (Unread, Reading, Read, Finished)** is off by default. When you turn it on, the app keeps those four collections in sync with the Kindle database:
+The View menu checkbox **Maintain Reading Collections (Unread, Reading, Read)** is off by default. When you turn it on, the app keeps those three collections in sync with the Kindle database:
 
 - Only full books join; samples, documents, dictionaries, and audio companions stay out.
 - **Unread** holds books with Kindle's unread flag set. **Read** holds books without it.
-- **Reading** holds books with reading progress above 0% and below 99%. **Finished** holds books at 99% or more.
+- **Reading** holds books with reading progress above 0% and below 99%.
 
-Unread and Read follow the read flag, while Reading and Finished follow reading progress, so a book can appear in one of each pair at the same time. The checkbox also takes over any existing collection with one of those names and adjusts its members to match the rule. Turn it off to stop maintenance and cancel any pending or running sync. The setting persists between launches.
+Unread and Read follow the read flag, while Reading follows reading progress, so a book can appear in Reading alongside either Unread or Read. **Finished is left as your manual collection** and is never planned, added to, or removed from by maintenance. The checkbox does take over any existing collection named Unread, Reading, or Read and adjusts its members to match the rule. Turn it off to stop maintenance and cancel any pending or running sync. The setting persists between launches.
 
 ## CLI
 

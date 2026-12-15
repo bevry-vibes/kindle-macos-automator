@@ -292,3 +292,36 @@ just consider the best way to implement those adler collections, or whether they
 ```
 
 okay, we'll leave it there for now, close the app, and do commits and push, with plan and companion, noting our followups for later
+
+---
+
+# response
+
+``` json
+{ "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27a9eef3d001Wjy3CHzL7Ng1eX", "time": "2026-12-15T16:52:46.017Z" }
+```
+
+Done.
+
+- **App closed:** no Kindle macOS Automator process is running and no stay-awake assertions remain.
+- **Plan updated** with the current status and a *follow-ups for later* section covering:
+  - automated reading collections: confirm rules/thresholds, handle the existing manual `Finished` collection before enabling, and live-verify maintenance;
+  - Mark as Read;
+  - genre collections via opt-in local metadata;
+  - Adler collections from curated static lists with local title/author matching (Syntopicon optional);
+  - Select in Kindle accessibility path;
+  - MCP server, CI/release workflows, and the `debug.*` diagnostics.
+- **Companion refreshed** (personal collection count pruned from the transcript).
+- **Committed and pushed** to `main`: `47e8548 docs(plan): record follow-ups for later and refresh companion`. Working tree is clean.
+
+---
+
+# prompt
+
+``` json
+{ "harness": "opencode", "session": "ses_d866a0486ffdMkepgjKrfr9JMz", "message": "msg_27aa1fd4f001dcqyu3XonyVtz0", "time": "2026-12-15T16:56:07.966Z" }
+```
+
+> Unread, Reading, Read, Finished
+
+finished is a dupe of read; as such persist Read as the automated collection, and leave Finished as my manual one

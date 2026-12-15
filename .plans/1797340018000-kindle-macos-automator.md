@@ -70,7 +70,7 @@ Move the Kindle for Mac download automation into its own public repository as a 
 
 ## follow-ups for later
 
-- **Automated reading collections:** confirm the rules and thresholds (Unread = read flag set, Read = read flag unset, Reading = progress above 0% and below 99%, Finished = progress at least 99%, full books only) with the owner. Decide how to handle an existing manual collection named Finished before turning the checkbox on, because enabling it takes that collection over. Live-verify maintenance end to end on a library with no matching collection names.
+- **Automated reading collections:** the automated collections are now Unread, Reading, and Read only. Finished stays a manual collection and is never planned, added to, or removed by maintenance, because it duplicates Read. Confirm the rules and thresholds (Unread = read flag set, Read = read flag unset, Reading = progress above 0% and below 99%, full books only) and live-verify maintenance end to end on a library with no existing collections named Unread, Reading, or Read (those names would be taken over when the checkbox is enabled).
 - **Mark as Read:** the toolbar button and count exist but are disabled.
 - **Genre collections:** not automatic from the Kindle database, which has no genre or subject column. If wanted, add an opt-in local metadata mapping (subjects, BISAC, or ASIN/title+author map) with a preview step and reuse the collection planner.
 - **Adler collections:** curate static bibliography lists (How to Read a Book reading list, Great Books of the Western World, optional A Syntopicon) and match them locally by normalized title and author with ASIN overrides. Keep separate opt-in collections reusing the collection engine, plus a one-shot create-from-list command. A Syntopicon is an index, so treat it as optional or fold it into Great Books. DESIGN.md section 7 has the full consideration.
@@ -78,3 +78,9 @@ Move the Kindle for Mac download automation into its own public repository as a 
 - **MCP server:** `kindle-macos-automator mcp` over stdio, forwarding `books_list`, `enqueue_action`, `queue_status`, and `queue_wait` to the same socket.
 - **CI and release workflows:** `swift build` and `swift test` on the pinned Xcode image plus a bundle build check; version bump, annotated tag, zipped app artifact with checksum.
 - **Developer diagnostics:** keep the `debug.*` control commands documented while exploring Kindle UI changes, or remove them once the collection flows are stable.
+
+## status (2026-12-16, automated collections revised)
+
+- Removed Finished from the automated reading collections. Finished is a duplicate of Read, so Read stays the automated collection and Finished stays the owner's manual collection, untouched by maintenance.
+- Automated collections are now Unread, Reading, and Read. Updated SmartCollection, the planner tests (including a check that a manual Finished collection is never planned), the queue text, the View menu checkbox title, README.md, and DESIGN.md.
+- swift test: 24 tests in 7 suites pass. Rebuilt, signed, and installed the release app; left closed.

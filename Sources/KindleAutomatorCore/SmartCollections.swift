@@ -1,11 +1,12 @@
 import Foundation
 
-/// The four reading-state collections that the app can maintain automatically.
+/// The three reading-state collections that the app can maintain automatically.
+///
+/// Finished is deliberately absent. It stays a manual collection and the app never touches it.
 public enum SmartCollection: String, CaseIterable, Sendable {
 	case unread = "Unread"
 	case reading = "Reading"
 	case read = "Read"
-	case finished = "Finished"
 
 	public var name: String { rawValue }
 
@@ -17,7 +18,6 @@ public enum SmartCollection: String, CaseIterable, Sendable {
 		case .unread: return book.isUnread
 		case .reading: return progress > 0 && progress < 0.99
 		case .read: return !book.isUnread
-		case .finished: return progress >= 0.99
 		}
 	}
 }

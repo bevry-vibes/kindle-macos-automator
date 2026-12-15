@@ -65,7 +65,7 @@ import KindleAutomatorCore
 		let logItem = viewMenu.addItem(withTitle: "Show Log", action: #selector(showLog(_:)), keyEquivalent: "l")
 		logItem.target = self
 		viewMenu.addItem(.separator())
-		let maintainItem = viewMenu.addItem(withTitle: "Maintain Reading Collections (Unread, Reading, Read, Finished)", action: #selector(toggleMaintainCollections(_:)), keyEquivalent: "")
+		let maintainItem = viewMenu.addItem(withTitle: "Maintain Reading Collections (Unread, Reading, Read)", action: #selector(toggleMaintainCollections(_:)), keyEquivalent: "")
 		maintainItem.target = self
 		maintainItem.state = model.maintainSmartCollections ? .on : .off
 		self.maintainItem = maintainItem

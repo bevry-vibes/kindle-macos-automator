@@ -45,7 +45,7 @@ struct PermissionSnapshot: Hashable {
 	}
 	var backgroundLaunch: Bool
 
-	/// When on, the app keeps the Unread, Reading, Read, and Finished collections in sync with Kindle state.
+	/// When on, the app keeps the Unread, Reading, and Read collections in sync with Kindle state. Finished stays manual.
 	var maintainSmartCollections: Bool {
 		didSet {
 			UserDefaults.standard.set(maintainSmartCollections, forKey: Self.maintainDefaultsKey)

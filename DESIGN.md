@@ -15,7 +15,7 @@ Goals:
 - Show all library items with the columns ID, Title, Author, Series, Downloaded, Type, and Collections.
 - Queue actions from the toolbar: Download, Remove Download, Mark as Unread, Select in Kindle, Add to Collection, Remove from Collection, Create Collection, and Remove Collection. Mark as Read is visible but disabled until its follow-up work starts.
 - Choose which rows to act on with Select, Only, and Unselect pull-down menus. Only selects the matches and clears every other selected row.
-- Maintain the Unread, Reading, Read, and Finished collections automatically when the user ticks one checkbox in the View menu. It is off by default.
+- Maintain the Unread, Reading, and Read collections automatically when the user ticks one checkbox in the View menu. Finished stays a manual collection and the app never touches it. The checkbox is off by default.
 - Queue actions from the CLI. Return JSON with `--json` and stream queue events with `queue watch`.
 - Use one engine. Only the app process drives the Kindle UI.
 - Do nothing by default. Launch, refresh, and quit never touch the Kindle UI. Only a queue action does.
@@ -76,7 +76,7 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 | Type | `ZRAWISDICTIONARY=1` or `ZRAWBOOKTYPE=16` gives Dictionary. Otherwise 10 and 19 give Book, 11 gives Sample, 13 gives Document, and 17 gives Audiobook. |
 | Collections | `ZCOLLECTIONITEM` joins `ZCOLLECTIONV2.ZNAME`. Values are de-duplicated and sorted with `localizedStandardCompare`, so numbers sort by value. |
 | Unread | `ZRAWISUNREAD=1`. It drives the Mark as Unread count and skip rule, and the Unread and Read reading collections. |
-| Reading progress | `ZRAWCURRENTPOSITION / ZRAWMAXPOSITION`, clamped to 0 through 1. It is nil when the maximum is zero. It drives the Reading and Finished reading collections. |
+| Reading progress | `ZRAWCURRENTPOSITION / ZRAWMAXPOSITION`, clamped to 0 through 1. It is nil when the maximum is zero. It drives the Reading reading collection. |
 
 ### Action rules
 
@@ -90,7 +90,7 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 | Remove from Collection | Selected items in the target collection. The menu lists every collection with its applicable count and disables collections with a count of 0. | Same Add to Collection sheet flow, which toggles membership. Pre-checks skip books that are not in the collection, then confirms the membership is gone. |
 | Create Collection | The Create Collection menu has Create Empty Collection and Create from Selection. | Press Add new in the library sidebar, set the collection name field through Accessibility, press Create, wait for the collection in the database, and dismiss the Add Items to Collection picker that Kindle opens for a new collection. Create from Selection then runs the Add to Collection flow for each selected book. |
 | Remove Collection | The Remove Collection menu lists every collection. A confirmation alert runs first. | Open All collections from the library sidebar, find the collection tile, show its menu with AXShowMenu, press Remove Collection, press Delete in the confirmation sheet, then wait for the collection to leave the database. |
-| Maintain Reading Collections | One View menu checkbox. Off by default. | Plan create, add, and remove steps for Unread, Reading, Read, and Finished from the database, then run the Create Collection and membership flows. See Reading collections below. |
+| Maintain Reading Collections | One View menu checkbox. Off by default. | Plan create, add, and remove steps for Unread, Reading, and Read from the database, then run the Create Collection and membership flows. Finished is never planned. See Automated reading collections below. |
 
 - Series members sit in a series view, not in the main library grid. For per-book menu actions the engine presses the series cell with AXPress, handles its members inside the series view, then presses `OutOfBookNavigationBar.BackButton`.
 - Inside a series view, never send Escape and never press the Library button. Both exit the series.
@@ -116,7 +116,7 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
   - Pending: `Queued: Add to Collection "test" 2 books: id1, id2`. Running: `Adding to collection "test" 1/2 remaining books: id2`. Finished: `Added to collection "test" 2/2 books.`
   - Create: `Queued: Create collection "New Shelf"`, or `Queued: Create collection "New Shelf" with 2 books: id1, id2` when books are chosen. Running: `Creating collection "New Shelf"`. Finished: `Created collection "New Shelf".` or `Created collection "New Shelf" 2/2 books.`
   - Remove collection: `Queued: Remove collection "Old Shelf"`, `Removing collection "Old Shelf"`, and `Removed collection "Old Shelf".`
-  - Maintain: `Queued: Maintain reading collections (Unread, Reading, Read, Finished)`. While running, a progress note names the collection and count, such as `Adding to "Unread": 3/12 books`. Finished: `Maintained reading collections.` or a failure message that lists the failed steps.
+  - Maintain: `Queued: Maintain reading collections (Unread, Reading, Read)`. While running, a progress note names the collection and count, such as `Adding to "Unread": 3/12 books`. Finished: `Maintained reading collections.` or a failure message that lists the failed steps.
 
 ### Announcements
 
@@ -139,7 +139,7 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 ### Log, windows, and menus
 
 - Log file: `~/Library/Application Support/Kindle macOS Automator/log.txt`. Diagnostics such as Accessibility trees and failure screenshots go in the `diagnostics` folder beside it.
-- The View menu has Refresh Library (Command-R), Show Log (Command-L), and a Maintain Reading Collections (Unread, Reading, Read, Finished) checkbox. Show Log opens a separate window that streams the log file. The checkbox state persists in `UserDefaults`.
+- The View menu has Refresh Library (Command-R), Show Log (Command-L), and a Maintain Reading Collections (Unread, Reading, Read) checkbox. Show Log opens a separate window that streams the log file. The checkbox state persists in `UserDefaults`.
 - The Window menu has Show Main Window (Command-0). Closing the main window keeps the app and its queue alive. The Dock icon and the menu reopen the window.
 - Toolbar Select, Only, and Unselect are pull-down menus. Select has All, None, Read, Unread, Downloaded, Cloud, Type, and Collection. Only has the same items except None. Unselect has the same items except None. Select adds matching rows to the selection. Only replaces the selection with the matching rows, so it first clears everything else. Unselect removes matching rows. The Type and Collection submenus list the values present in the library. The rules live in `SelectionCriterion` and `SelectionMode`, and unit tests cover all three modes.
 - Toolbar Add to Collection and Remove from Collection are pull-down menus with one item per collection in the library, each showing the applicable count, such as `test (2)`. The count is the selected books not already in that collection for Add, and the selected books in that collection for Remove. Collections with a count of 0 are disabled.
@@ -149,16 +149,16 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 
 ### Automated reading collections
 
-- The View menu checkbox Maintain Reading Collections (Unread, Reading, Read, Finished) is the only switch. It is off by default. Turning it off removes pending maintenance actions and cancels a running one. Nothing runs while it is off.
+- The View menu checkbox Maintain Reading Collections (Unread, Reading, Read) is the only switch. It is off by default. Turning it off removes pending maintenance actions and cancels a running one. Nothing runs while it is off.
 - Rules in `SmartCollection`, from Kindle database columns:
   - Only full books count (`type == .book`, from `ZRAWBOOKTYPE` 10 and 19). Samples, documents, dictionaries, audiobooks, and other items stay out.
   - **Unread**: `ZRAWISUNREAD = 1`.
   - **Read**: `ZRAWISUNREAD = 0`.
   - **Reading**: reading progress is above 0 and below 0.99.
-  - **Finished**: reading progress is at least 0.99.
-- Unread and Read follow the Kindle read flag. Reading and Finished follow reading progress. The two pairs are independent, so a book whose flag and progress disagree can appear in both, such as an unread-flagged book at 100% progress. That matches the data Kindle stores. Change the thresholds in one place, `SmartCollection`, if the user wants different rules.
-- `SmartCollectionPlanner` compares the desired members with `ZCOLLECTIONITEM` and returns create, add, and remove lists per collection. The engine runs them in order Unread, Reading, Read, Finished through the same create and membership flows as manual actions.
-- Name collision: if a collection with one of these names already exists, enabling the checkbox takes it over. The planner adds missing books and removes books that do not match the rule, which rewrites any manual collection with that name. This is why the checkbox is off by default and must not be enabled during testing without the user's request.
+- **Finished is not automated.** The user keeps Finished as a manual collection because it duplicates Read. `SmartCollection` has no Finished case, so the planner never creates it, adds to it, removes from it, or uses it as a reason to queue work.
+- Unread and Read follow the Kindle read flag and partition full books. Reading follows reading progress and is independent, so a book can be in Unread or Read and also in Reading. Change the progress thresholds in one place, `SmartCollection`, if the user wants different rules.
+- `SmartCollectionPlanner` compares the desired members with `ZCOLLECTIONITEM` and returns create, add, and remove lists per collection. The engine runs them in order Unread, Reading, Read through the same create and membership flows as manual actions.
+- Name collision: if a collection named Unread, Reading, or Read already exists, enabling the checkbox takes it over. The planner adds missing books and removes books that do not match the rule, which rewrites any manual collection with that name. This is why the checkbox is off by default and must not be enabled during testing without the user's request. A manual collection with any other name, including Finished, is never selected or changed.
 - Retry guard: `AppModel` stores the signature of the last maintenance plan it attempted. It queues maintenance when the checkbox is on and no maintenance action is pending or running, the plan is not empty, and the signature differs from the last attempt. A successful run that leaves no work does not repeat. A new import, progress change, or collection edit changes the signature and queues another run. A failed run does not loop. Toggling the checkbox on clears the guard.
 
 ## 4. Hard-won lessons and revisions
@@ -304,13 +304,13 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 | Create from Selection creates first, then adds books | One creation path, clear errors, and the same membership engine as manual Add to Collection. | The Add to New Collection sheet becomes faster or more reliable than the sidebar path. |
 | Only, Select, and Unselect share `SelectionMode` in Core | One testable definition for union, replacement, and subtraction. | Selection rules gain another operation. |
 | Automated reading collections are opt-in and off by default | Taking over an existing collection with the same name rewrites the user's manual membership. A single checkbox fits the request and keeps every other launch untouched. | Never make it run without the user's click. |
-| Rules for Unread, Reading, Read, and Finished come from the read flag and reading progress | Both signals exist in the Kindle database with no extra metadata, and allow clear, documented thresholds. | The user wants other boundaries, or Kindle stops updating the columns. |
+| Automated collections are Unread, Reading, and Read; Finished stays manual | Finished duplicates Read, so automating both would fight over the same books. Leaving Finished manual keeps the user's curated collection untouched. | The user asks to automate Finished or another collection. |
 | Developer diagnostics over the local control socket | The socket is local and 0600. Tree dumps and element presses speed up Kindle UI discovery without a separate helper app. | The socket gains remote access or Kindle exposes a supported API. |
 
 ## 7. Open items and follow-ups
 
 - Mark as Read: the toolbar button and count exist but are disabled.
-- Automated reading collections: the rules and planner have unit tests. Live verification is still needed with a library that has no manual collection with a matching name, and the user should confirm the rules and thresholds before enabling the checkbox.
+- Automated reading collections: the rules and planner for Unread, Reading, and Read have unit tests, including a check that a manual Finished collection is never planned. Live verification is still needed with a library that has no manual collection named Unread, Reading, or Read, and the user should confirm the rules and thresholds before enabling the checkbox.
 - Verify the per-book menu engine live: Download, Remove Download, and Mark as Unread against a Kindle window, including any confirmation dialog.
 - Select in Kindle works only when input-event access is present. Document the override option or find a pure-Accessibility selection path if Apple adds one.
 - MCP server: `kindle-macos-automator mcp` over stdio, forwarding `books_list`, `enqueue_action`, `queue_status`, and `queue_wait` to the same socket.

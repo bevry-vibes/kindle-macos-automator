@@ -183,7 +183,7 @@ public struct QueuedAction: Identifiable, Codable, Hashable, Sendable {
 		switch status {
 		case .pending:
 			if kind == .maintainCollections {
-				return "Queued: Maintain reading collections (Unread, Reading, Read, Finished)"
+				return "Queued: Maintain reading collections (Unread, Reading, Read)"
 			}
 			if kind == .createCollection {
 				return total == 0 ? "Queued: Create collection\(scope)" : "Queued: Create collection\(scope) with \(QueueText.books(total)): \(bookIDs.joined(separator: ", "))"
