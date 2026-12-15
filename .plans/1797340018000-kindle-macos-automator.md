@@ -1,0 +1,44 @@
+* Assisted-by: OpenCode · DeepSeek V4.1 Flash <opencode-opencodego-deepseekv41flash@local>
+* Companion: [1797340018000-kindle-macos-automator.companion.md](1797340018000-kindle-macos-automator.companion.md)
+
+# kindle-macos-automator: initial release
+
+## goal
+
+Move the Kindle for Mac download automation into its own public repository as a native app with a GUI and a CLI. Remove every link to the original private project, its history, its books, and its account. Keep the hard-won automation lessons as generic rules in [DESIGN.md](../DESIGN.md).
+
+## agreed decisions
+
+- **UI:** SwiftUI with Observation for views and state; AppKit for app lifecycle, windows, and menus. One `@Observable AppModel` feeds the toolbar, table, queue drawer, and status strip. No Liquid Glass work.
+- **Platform:** macOS 27 and Swift 6.4 (Xcode 27.3). The target follows the latest rolling release whose stable release is at least three months old.
+- **Window:** toolbar row at the top, library table in the middle, queue drawer below, status strip at the bottom. View > Show Log opens a streaming log window.
+- **Queue:** in memory only. Actions start when queued unless paused. Pause stops new actions. Clear Queue cancels the active action and removes all actions. Clear Actions removes checked actions.
+- **Actions:** Download, Remove Download, Mark as Unread, Select in Kindle. Add to Collection, Remove from Collection, and Mark as Read are disabled placeholders.
+- **Download scope:** every cloud-only selected item counts, including samples, documents, dictionaries, and audio companions.
+- **CLI:** the same binary acts as a CLI when the first argument is a command. It talks to the running app over `control.sock`. The app starts in the background on demand. Commands: `open`, `status`, `books`, `refresh`, `enqueue <action>`, `queue list|watch|pause|resume|clear`, `wait`, `quit`. Every command accepts `--json`. `queue watch` streams NDJSON. An MCP server is a later follow-up.
+- **Speech:** the say-voice Swift Package is a required dependency. The build script generates the bundled `say-voice.swift` from the package checkout; the app runs it with `/usr/bin/swift`. Spoken start and finish per run cycle, with a Voice checkbox and `--quiet`.
+- **Permissions:** `MacosTCC` from bevry-vibes/macos-tcc. Accessibility and Input Monitoring belong to the app. Screen Recording is optional for failure screenshots.
+- **Bundle:** `com.bevry.kindle-macos-automator`, signed with `Bevry Self-Signing`, installed to `~/Applications/Kindle macOS Automator.app`. CLI symlink at `/usr/local/bin/kindle-macos-automator`.
+- **Repo:** public `bevry-vibes/kindle-macos-automator`, RPL-1.5, fresh history.
+
+## implementation
+
+1. Core library: Book, LibraryStore (read-only SQLite with Z_OPT row cache; authors from the archived ZSYNCMETADATAATTRIBUTES plist; series from ZGROUP and ZGROUPITEM; collections sorted alphanumerically), queue model and progress text, selection rules and counts, filters, control protocol, log, Unix line socket client and server.
+2. Engine library: KindleDriver (Accessibility helpers, safe-area scrolling, floating-bar guard, selection, Actions menu press by exact label, series navigation), EscapeMonitor, KindleScreenshot, Speaker and Announcer, AutomatorEngine (download, remove download, mark unread, select in kindle; download completion wait with stall and overall limits).
+3. App: AppModel (library refresh, queue runner, cycle announcements, watchers, control request handling), ControlServer, WindowCoordinator (AppKit windows hosting SwiftUI views), AppDelegate (menus), MainWindowView (toolbar, table, queue drawer, banners, status strip), LogWindowView (file tail), CLI client, argument dispatch in main.swift.
+4. Build and docs: Package.swift, assets (Info.plist, icon), scripts/build.sh, AGENTS.md, DESIGN.md, README.md, plan, tests.
+
+## verification
+
+- `swift test`: library store with synthetic database and archive, queue text, counts, filters, protocol round trip, socket line framing.
+- `scripts/build.sh`: release build, bundle, sign, install, CLI symlink.
+- `say-voice.swift --dry-run`: bundled script resolves a voice without speech.
+- Launch the app: library loads from the real database, table shows all 549 rows, permission banner appears until grants exist.
+- CLI against the running or background app: `status`, `books --json`, `refresh`, `queue list`, `queue watch`, `enqueue select-in-kindle --id … --wait` with permissions granted, log window streams.
+
+## follow-ups
+
+- Collection edits and Mark as Read.
+- Live verification of Remove Download labels and any confirmation dialog.
+- MCP server over stdio.
+- CI and release workflows.
