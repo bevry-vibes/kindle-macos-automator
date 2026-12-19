@@ -55,7 +55,7 @@ public enum MenuOutcome {
 	case absent([String])
 }
 
-/// Controls the Kindle for Mac app through Accessibility.
+/// Controls the Kindle for Mac app through AX actions.
 ///
 /// Every rule in this file comes from the lessons in DESIGN.md. Do not remove
 /// a guard without a live reproduction of the failure that the guard prevents.
@@ -107,7 +107,7 @@ public final class KindleDriver {
 		}
 	}
 
-	// MARK: - accessibility primitives
+	// MARK: - AX primitives
 
 	public func attr(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 		var value: CFTypeRef?
@@ -206,7 +206,7 @@ public final class KindleDriver {
 		return lines
 	}
 
-	/// Write the current Accessibility tree to the diagnostics folder.
+	/// Write the current AX tree to the diagnostics folder.
 	@discardableResult
 	public func writeTree(_ name: String) -> URL? {
 		AppInfo.ensureSupportDirectories()
@@ -332,7 +332,7 @@ public final class KindleDriver {
 	// MARK: - synthetic input
 
 	/// Post one synthetic event. When the app lacks broad post-event access, the event goes
-	/// to the Kindle process only, which matches the per-target Accessibility grant.
+	/// to the Kindle process only, which matches the per-target System & App Protection Override grant.
 	private func post(_ event: CGEvent) {
 		if CGPreflightPostEventAccess() {
 			event.post(tap: .cghidEventTap)
@@ -664,7 +664,7 @@ public final class KindleDriver {
 	}
 
 
-	// MARK: - per-item context menus (pure Accessibility)
+	// MARK: - per-item context menus (pure AX actions)
 
 	/// The cell element in the current view for a content ID.
 	public func cellElement(asin: String) -> AXUIElement? {
@@ -672,7 +672,7 @@ public final class KindleDriver {
 		return findElement(appElement, maxDepth: 14) { self.stringAttr($0, kAXIdentifierAttribute) == identifier }
 	}
 
-	/// Find a cell by scrolling the current grid from the top, one Accessibility page at a time.
+	/// Find a cell by scrolling the current grid from the top, one AX page at a time.
 	public func findCellElement(asin: String) throws -> AXUIElement? {
 		if let cell = cellElement(asin: asin) { return cell }
 		guard let grid = findGrid() else { throw DriverError.libraryGridNotFound }
@@ -728,7 +728,7 @@ public final class KindleDriver {
 		Thread.sleep(forTimeInterval: 0.7)
 		let firstTryWorked = opened && (contextMenuCloseButton() != nil || !contextMenuLabels().isEmpty)
 		if !firstTryWorked {
-			// Bring the cell on screen with the Accessibility scroll action, then try again.
+			// Bring the cell on screen with the AX scroll action, then try again.
 			_ = AXUIElementPerformAction(cell, "AXScrollToVisible" as CFString)
 			Thread.sleep(forTimeInterval: 0.5)
 			if let fresh = cellElement(asin: asin) { cell = fresh }
@@ -747,7 +747,7 @@ public final class KindleDriver {
 		}
 	}
 
-	/// Open a series view by pressing its series cell. Pure Accessibility.
+	/// Open a series view by pressing its series cell. Pure AX actions.
 	public func openSeriesView(representativeASIN: String) throws {
 		try checkAbort()
 		guard let cell = try findCellElement(asin: representativeASIN) else {
@@ -765,7 +765,7 @@ public final class KindleDriver {
 		}
 	}
 
-	/// Return to the library from a series view with the Back button. Pure Accessibility.
+	/// Return to the library from a series view with the Back button. Pure AX actions.
 	public func leaveSeriesView() throws {
 		try checkAbort()
 		guard inSeriesView() else { return }
@@ -779,7 +779,7 @@ public final class KindleDriver {
 		}
 	}
 
-	// MARK: - collection sheets and dialogs (pure Accessibility)
+	// MARK: - collection sheets and dialogs (pure AX actions)
 
 	/// True when the Add to Collection sheet is open.
 	public func addToCollectionSheetOpen() -> Bool {
@@ -862,7 +862,7 @@ public final class KindleDriver {
 		}
 	}
 
-	/// A pressable button with this exact Accessibility identifier.
+	/// A pressable button with this exact AX identifier.
 	public func pressableElement(identifier: String) -> AXUIElement? {
 		findElement(appElement, maxDepth: 16) { element in
 			self.stringAttr(element, kAXIdentifierAttribute) == identifier

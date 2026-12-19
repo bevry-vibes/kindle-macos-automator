@@ -162,7 +162,7 @@ struct PermissionSnapshot: Hashable {
 		} else if KindleAccess.accessibilityStatus() != .granted {
 			// Ask macOS for the prompt where a prompt is available, then open the pane.
 			_ = KindleAccess.requestAccessibility()
-			AppModel.openAccessibilitySettings()
+			AppModel.openSystemProtectionSettings()
 		} else if MacosTCC.status(.inputMonitoring) != .granted {
 			_ = MacosTCC.request(.inputMonitoring)
 			AppModel.openInputMonitoringSettings()
@@ -173,8 +173,8 @@ struct PermissionSnapshot: Hashable {
 		appLog("permission request: accessibility=\(permissions.accessibility) inputMonitoring=\(permissions.inputMonitoring) libraryAccess=\(libraryAccess)")
 	}
 
-	static func openAccessibilitySettings() {
-		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") {
+	static func openSystemProtectionSettings() {
+		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") {
 			NSWorkspace.shared.open(url)
 		}
 	}

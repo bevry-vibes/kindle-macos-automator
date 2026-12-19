@@ -42,9 +42,9 @@ swift test
 Kindle macOS Automator needs three permissions for itself:
 
 - **Files & Folders** access to the Kindle for Mac app data container. The library database lives at `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected/BookData.sqlite`. On macOS 27, access to another app's container is denied by default and macOS does not ask the user. Open System Settings > Privacy & Security > Files & Folders, select Kindle macOS Automator, and turn on the Kindle container. If the folder is not listed, add `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected` (or its parent `~/Library/Containers/com.amazon.Lassen/Data/Library`) with the Add Folder button. Full Disk Access also works, but it gives more access than the app needs.
-- **Accessibility for Kindle for Mac only** lets the app read the Kindle window and use its book menus. macOS 27.3 grants accessibility per target app. In the Choose Apps sheet, click +, select Kindle (Amazon Kindle.app), and set access to **At Any Time**. Do not pick **Override System Protections**. With Ask First, macOS asks again with a temporary Allow Until Tomorrow prompt. macOS does not prefill the app list for this app. The Permission Steps window shows these steps and opens the right pane.
+- **System & App Protection Override for Kindle for Mac only** lets the app read the Kindle window and use its book menus. On macOS 27.3 the user approves non-Apple apps under System & App Protection Override. In System Settings > Privacy & Security > System & App Protection Override, click + and choose Kindle macOS Automator (under Recently Requested). Click **Choose Apps** (not **Override System Protections**), click + in the Choose Apps sheet, select Kindle (Amazon Kindle.app), and set access to **At Any Time**. With Ask First, macOS asks again with a temporary Allow Until Tomorrow prompt. macOS does not prefill the app list for this app. The Permission Steps window shows these steps and opens System Settings to Privacy & Security.
 
-With Kindle-only access, macOS blocks synthetic clicks. **Select in Kindle** therefore cannot click cells and reports that it needs input-event access (System & App Protection Override). **Download**, **Remove Download**, **Mark as Unread**, and the collection actions use each book's own menu and the library sidebar, all through Accessibility, so they work with Kindle-only access.
+With Kindle-only access, macOS blocks synthetic clicks. **Select in Kindle** therefore cannot click cells and reports that it needs the broader Override System Protections grant under System & App Protection Override. **Download**, **Remove Download**, **Mark as Unread**, and the collection actions use each book's own menu and the library sidebar through AX actions, so they work with Kindle-only access.
 - **Input Monitoring** lets the Escape key stop an active action.
 
 **Screen Recording** is optional and is used only for failure screenshots in the diagnostics folder.
@@ -108,14 +108,14 @@ kindle-macos-automator quit
 
 - `~/Library/Application Support/Kindle macOS Automator/log.txt` — app log.
 - `~/Library/Application Support/Kindle macOS Automator/control.sock` — local control socket, mode 0600.
-- `~/Library/Application Support/Kindle macOS Automator/diagnostics/` — Accessibility trees and failure screenshots.
+- `~/Library/Application Support/Kindle macOS Automator/diagnostics/` — AX trees and failure screenshots.
 
 The app makes no network connections. The library stays on this Mac.
 
 ## layout
 
 - `Sources/KindleAutomatorCore/` — book model, Kindle database reader, queue model, selection rules, control protocol, sockets, log.
-- `Sources/KindleAutomatorEngine/` — Accessibility driver, Escape monitor, speech, screenshots, action engine.
+- `Sources/KindleAutomatorEngine/` — AX driver, Escape monitor, speech, screenshots, action engine.
 - `Sources/KindleMacOSAutomator/` — app model, SwiftUI views, AppKit windows and menus, control server, CLI client.
 - `Tests/KindleAutomatorCoreTests/` — unit tests with synthetic library data.
 - `scripts/build.sh` — build, sign, install.

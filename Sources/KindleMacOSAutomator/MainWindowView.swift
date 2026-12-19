@@ -39,7 +39,7 @@ struct MainWindowView: View {
 
 	private var permissionBanner: String? {
 		var missing: [String] = []
-		if !model.permissions.accessibilityGranted { missing.append("Accessibility to control Kindle for Mac") }
+		if !model.permissions.accessibilityGranted { missing.append("System & App Protection Override for Kindle for Mac") }
 		if !model.permissions.inputMonitoringGranted { missing.append("Input Monitoring") }
 		var parts: [String] = []
 		if !missing.isEmpty {

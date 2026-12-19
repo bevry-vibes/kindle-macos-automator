@@ -3,7 +3,7 @@ import ApplicationServices
 import Foundation
 import KindleAutomatorCore
 
-/// Developer diagnostics that explore the Kindle Accessibility tree over the control socket.
+/// Developer diagnostics that explore the Kindle AX tree over the control socket.
 ///
 /// These commands exist for development and troubleshooting. They never change the queue.
 @MainActor enum DebugAX {

@@ -29,6 +29,6 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>Kindle macOS Automator reads and controls the Kindle for Mac window to select books and press the library actions that you queue.</string>
+	<string>Kindle macOS Automator uses System & App Protection Override to read and control the Kindle for Mac window to select books and press the library actions that you queue.</string>
 </dict>
 </plist>

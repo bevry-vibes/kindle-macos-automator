@@ -35,7 +35,7 @@ Non-goals for this version:
 | --- | --- | --- |
 | App | `KindleMacOSAutomator` executable in `Kindle macOS Automator.app` | AppKit owns the app lifecycle, menus, and windows. SwiftUI with Observation draws the window content. `ControlServer` listens on the local socket. |
 | Core | `KindleAutomatorCore` library | `Book`, `LibraryStore`, queue models, `SelectionRules`, `ActionCounts`, `BookFilter`, `SelectionCriterion`, `SelectionMode`, `SmartCollection`, `SmartCollectionPlanner`, the control protocol, `LineSocket`, `LineSocketServer`, and `AppLog`. |
-| Engine | `KindleAutomatorEngine` library | `KindleAccess` (per-target Accessibility), `KindleDriver` (Accessibility), `EscapeMonitor` (event tap), `KindleScreenshot` (ScreenCaptureKit), `Speaker` and `Announcer` (say-voice), and `AutomatorEngine` (action execution). |
+| Engine | `KindleAutomatorEngine` library | `KindleAccess` (per-target System & App Protection Override), `KindleDriver` (AX actions), `EscapeMonitor` (event tap), `KindleScreenshot` (ScreenCaptureKit), `Speaker` and `Announcer` (say-voice), and `AutomatorEngine` (action execution). |
 
 ### State flow
 
@@ -85,19 +85,19 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 | Download | Selected items with state cloud only. Samples, documents, dictionaries, and audio companions count. | Open each book's menu with AXShowMenu, press Download or Download with Audible, then wait for the database state to become downloaded. |
 | Remove Download | Selected items with state downloaded. | Open each book's menu, press Remove Download, then wait for the database state to become cloud only. |
 | Mark as Unread | Selected items that are not already unread. | Open each book's menu, press Mark as Unread, then confirm the unread flag. |
-| Select in Kindle | Every selected item. | Cmd-click cells with synthetic input events and leave the selection in place. This needs input-event access, so it runs only when `CGPreflightPostEventAccess()` is true. With Kindle-only Accessibility it fails with a clear message. |
+| Select in Kindle | Every selected item. | Cmd-click cells with synthetic input events and leave the selection in place. This needs input-event access, so it runs only when `CGPreflightPostEventAccess()` is true. With Kindle-only System & App Protection Override it fails with a clear message. |
 | Add to Collection | Selected items not already in the target collection. The menu lists every collection with its applicable count and disables collections with a count of 0. | Open each book's menu with AXShowMenu, press Add to Collection, press the collection row in the sheet, press Done, then wait for the database to show the membership. |
 | Remove from Collection | Selected items in the target collection. The menu lists every collection with its applicable count and disables collections with a count of 0. | Same Add to Collection sheet flow, which toggles membership. Pre-checks skip books that are not in the collection, then confirms the membership is gone. |
-| Create Collection | The Create Collection menu has Create Empty Collection and Create from Selection. | Press Add new in the library sidebar, set the collection name field through Accessibility, press Create, wait for the collection in the database, and dismiss the Add Items to Collection picker that Kindle opens for a new collection. Create from Selection then runs the Add to Collection flow for each selected book. |
+| Create Collection | The Create Collection menu has Create Empty Collection and Create from Selection. | Press Add new in the library sidebar, set the collection name field through AX actions, press Create, wait for the collection in the database, and dismiss the Add Items to Collection picker that Kindle opens for a new collection. Create from Selection then runs the Add to Collection flow for each selected book. |
 | Remove Collection | The Remove Collection menu lists every collection. A confirmation alert runs first. | Open All collections from the library sidebar, find the collection tile, show its menu with AXShowMenu, press Remove Collection, press Delete in the confirmation sheet, then wait for the collection to leave the database. |
 | Maintain Reading Collections | One View menu checkbox. Off by default. | Plan create, add, and remove steps for Unread, Reading, and Read from the database, then run the Create Collection and membership flows. Finished is never planned. See Automated reading collections below. |
 
 - Series members sit in a series view, not in the main library grid. For per-book menu actions the engine presses the series cell with AXPress, handles its members inside the series view, then presses `OutOfBookNavigationBar.BackButton`.
 - Inside a series view, never send Escape and never press the Library button. Both exit the series.
-- The engine processes books one at a time with the per-book context menu. This works with Kindle-only Accessibility and avoids selection limits. The selection flow (Cmd-click, Actions menu) remains only for `select-in-kindle` when input-event access exists.
+- The engine processes books one at a time with the per-book context menu. This works with Kindle-only System & App Protection Override and avoids selection limits. The selection flow (Cmd-click, Actions menu) remains only for `select-in-kindle` when input-event access exists.
 - Kindle shows one selection at a time. `select-in-kindle` keeps library selections visible. Series targets win only when every target belongs to that one series, and then the series view stays open.
 - A target that is not found in the grid gets the result `Failed: Not found in Kindle library`. An item that already matches the action gets `Skipped` with a reason.
-- A missing Accessibility or Input Monitoring grant, or a closed Kindle app, fails the action with a clear message. The request opens the system prompt for the missing grant.
+- A missing System & App Protection Override or Input Monitoring grant, or a closed Kindle app, fails the action with a clear message. The request opens the system prompt for the missing grant.
 
 ### Queue behaviour
 
@@ -131,21 +131,21 @@ The library comes from `~/Library/Containers/com.amazon.Lassen/Data/Library/Prot
 - Transport: one JSON request line, one JSON response line. `queue.watch` keeps the connection open and writes a `QueueEvent` line on every queue change.
 - Commands: `status`, `books`, `refresh`, `enqueue`, `queue.list`, `queue.watch`, `queue.pause`, `queue.resume`, `queue.clear`, `wait`, `open`, `quit`.
 - `enqueue` accepts a `collection` field for the four collection actions. `create-collection` without book IDs creates an empty collection; with IDs it creates the collection and adds those books. `maintain-collections` is not accepted from the CLI; maintenance runs only from the app menu checkbox.
-- Raw developer diagnostics: `debug.tree` writes the Kindle Accessibility tree to the diagnostics folder. `debug.press`, `debug.type`, `debug.act`, and `debug.ax` press elements, set a text field, or perform an Accessibility action by identifier, label, or cell ID. They use the same 0600 socket, never touch the queue, and exist for exploring Kindle UI changes without adding a second helper app.
+- Raw developer diagnostics: `debug.tree` writes the Kindle AX tree to the diagnostics folder. `debug.press`, `debug.type`, `debug.act`, and `debug.ax` press elements, set a text field, or perform an AX action by identifier, label, or cell ID. They use the same 0600 socket, never touch the queue, and exist for exploring Kindle UI changes without adding a second helper app.
 - When the socket is absent, the CLI starts the installed app with `open -g -n <app> --args --background`. The app then uses the accessory activation policy and shows no window until someone calls `open`.
 - `wait` returns when the named action finishes or the queue is idle. A timeout of 0 waits without a limit.
 - CLI exit codes: 0 success, 1 an action failed or was cancelled, 2 usage error, 3 connection or app error, 4 timeout.
 
 ### Log, windows, and menus
 
-- Log file: `~/Library/Application Support/Kindle macOS Automator/log.txt`. Diagnostics such as Accessibility trees and failure screenshots go in the `diagnostics` folder beside it.
+- Log file: `~/Library/Application Support/Kindle macOS Automator/log.txt`. Diagnostics such as AX trees and failure screenshots go in the `diagnostics` folder beside it.
 - The View menu has Refresh Library (Command-R), Show Log (Command-L), and a Maintain Reading Collections (Unread, Reading, Read) checkbox. Show Log opens a separate window that streams the log file. The checkbox state persists in `UserDefaults`.
 - The Window menu has Show Main Window (Command-0). Closing the main window keeps the app and its queue alive. The Dock icon and the menu reopen the window.
 - Toolbar Select, Only, and Unselect are pull-down menus. Select has All, None, Read, Unread, Downloaded, Cloud, Type, and Collection. Only has the same items except None. Unselect has the same items except None. Select adds matching rows to the selection. Only replaces the selection with the matching rows, so it first clears everything else. Unselect removes matching rows. The Type and Collection submenus list the values present in the library. The rules live in `SelectionCriterion` and `SelectionMode`, and unit tests cover all three modes.
 - Toolbar Add to Collection and Remove from Collection are pull-down menus with one item per collection in the library, each showing the applicable count, such as `test (2)`. The count is the selected books not already in that collection for Add, and the selected books in that collection for Remove. Collections with a count of 0 are disabled.
 - Toolbar Create Collection opens a name prompt after choosing Create Empty Collection or Create from Selection. The name must not exist yet. A confirmation alert precedes Remove Collection from the menu that lists every collection. Book actions are queued; the app never edits a collection directly.
 - The toolbar is a horizontal scroll view, so the full set of buttons and menus stays reachable in a narrow window.
-- While the app runs it holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` assertions named "Kindle macOS Automator is running". Quitting releases both. This keeps macOS from locking while a queue runs, which also keeps a temporary Accessibility approval alive. The assertions appear in `pmset -g assertions`.
+- While the app runs it holds `PreventUserIdleDisplaySleep` and `PreventUserIdleSystemSleep` assertions named "Kindle macOS Automator is running". Quitting releases both. This keeps macOS from locking while a queue runs, which also keeps a temporary System & App Protection Override approval alive. The assertions appear in `pmset -g assertions`.
 
 ### Automated reading collections
 
@@ -167,10 +167,10 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 
 ### Permissions and signing
 
-- Never grant Accessibility, Input Monitoring, or Screen Recording to Terminal, Ghostty, iTerm2, OpenCode, or another harness. Build a task-specific app with its own icon, bundle id, and stable signature. Grant the permissions to that app only.
+- Never grant System & App Protection Override, Input Monitoring, or Screen Recording to Terminal, Ghostty, iTerm2, OpenCode, or another harness. Build a task-specific app with its own icon, bundle id, and stable signature. Grant the permissions to that app only.
 - Sign with a stable identity. A grant keys to the code requirement: `identifier "com.bevry.kindle-macos-automator" and certificate root = H"…"`. An ad-hoc signature changes on every build, so macOS asks again.
 - Launch the installed app from `~/Applications` when it must request a permission. Running the raw binary from a terminal can attribute the prompt to the terminal.
-- Accessibility is required to read and control Kindle. Input Monitoring is required for the global Escape event tap.
+- System & App Protection Override is required to read and control Kindle. Input Monitoring is required for the global Escape event tap.
 - The Escape event tap must run on its own thread. A global `NSEvent` monitor did not receive Escape while the automation loop blocked the main run loop.
 - Tag synthetic events with `eventSourceUserData = 0x4B44484C` ("KDHL"). The Escape tap ignores tagged events, so synthetic Escape can close menus without aborting. Only a real keyboard Escape aborts.
 - Command-Escape is reserved by macOS Accessibility Reader. Option-Escape and Fn-Escape were rejected too. Use plain Escape plus event tagging.
@@ -180,10 +180,10 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 - The database lives in the Kindle app container at `~/Library/Containers/com.amazon.Lassen/Data/Library/Protected/BookData.sqlite`, with its `-wal` and `-shm` files beside it. macOS 27 protects other apps' data containers with `kTCCServiceSystemPolicyAppDataDetailed`.
 - macOS 27 release notes: access to another developer's app data containers is denied by default and no longer prompts the user. The user manages this access in System Settings > Privacy & Security > Files & Folders. The release notes also state that an app with a bundle identifier can be granted access to a specific app data container there. A process without a bundle identifier cannot, and needs Full Disk Access instead. This is why the app is a real bundle with its own identifier.
 - On macOS 27.3, the attempt produces no dialog for our app. tccd logs `Denied (Service Policy)`, records the request, and the SQLite open returns `authorization denied`. The app shows the Files & Folders guidance and an Open Files & Folders button. Do not wait for an App Data prompt.
-- macOS 27.3 splits Device Control and Data Access into System & App Protection Override and Accessibility, and grants permissions by picking the requesting app from a list. System & App Protection Override means control of the entire Mac and all apps. The app does not ask for it.
-- Accessibility is requested for the Kindle for Mac bundle identifier only. On macOS 27.3 or later, `AXIsProcessTrustedWithOptions` takes `kAXTrustedCheckOptionTargetBundleIdentifier` (`com.amazon.Lassen`) plus `kAXTrustedCheckOptionPrompt`. The check uses the same key without the prompt. The result is advisory, and a rejected request returns `kAXErrorAPIDisabled`. On macOS 27.0 to 27.2 the app falls back to the global check. See `KindleAccess.swift`.
-- A grant for Accessibility can change at any time. Poll the per-target check instead of caching the answer.
-- macOS 27.3 suppresses the Accessibility prompt for apps without an Apple prompting entitlement. universalAccessAuthWarn logs phase=notEntitled and phase=recentlyDenied, and tccd answers Denied (Service Policy). The target-specific request still names Kindle for Mac, but the system only lists the app under Recently Requested in the System & App Protection Override / Accessibility pane.
+- On macOS 27.3 the user-facing permission for UI automation is System & App Protection Override. The user approves non-Apple apps under System Settings > Privacy & Security > System & App Protection Override, with Choose Apps (specific target apps) or Override System Protections (the entire Mac and all apps). The Accessibility pane lists only Apple-designated apps. The app asks only for Kindle through Choose Apps and does not request Override System Protections.
+- System & App Protection Override is requested for the Kindle for Mac bundle identifier only. On macOS 27.3 or later, `AXIsProcessTrustedWithOptions` takes `kAXTrustedCheckOptionTargetBundleIdentifier` (`com.amazon.Lassen`) plus `kAXTrustedCheckOptionPrompt`. The check uses the same key without the prompt. The result is advisory, and a rejected request returns `kAXErrorAPIDisabled`. On macOS 27.0 to 27.2 the app falls back to the global check. See `KindleAccess.swift`.
+- A grant for System & App Protection Override can change at any time. Poll the per-target check instead of caching the answer.
+- macOS 27.3 suppresses the prompt for apps without an Apple prompting entitlement. universalAccessAuthWarn logs phase=notEntitled and phase=recentlyDenied, and tccd answers Denied (Service Policy). The target-specific request still names Kindle for Mac, but the system only lists the app under Recently Requested in the System & App Protection Override pane.
 - There is no public API or Info.plist key to prefill the Choose Apps list. The app opens a persistent Permission Steps help window (floating, no action buttons, live checkmarks, closes when every permission is on) and the pane. This is the entitlement-free path; there is no public entitlement to request a prompt for an independent app. The user adds the app with +, clicks Choose Apps (not Override System Protections), then adds Kindle (Amazon Kindle.app) with + and picks Ask First or At Any Time.
 - The app reports a functional `libraryAccess` state (granted, denied, or unknown) from the database open result. It does not depend on Full Disk Access. A Full Disk Access grant also works, because it is a superset.
 - The grant keys to the stable code requirement (identifier plus certificate root), so rebuilds with the same identity keep it. Quit and reopen the app after a grant because TCC caches the answer per process.
@@ -192,15 +192,15 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 
 ### macOS 27.3 input events and Kindle-only access
 
-- Per-target Accessibility (Choose Apps, Kindle for Mac only) allows Accessibility requests to Kindle. It does not allow synthetic input events. `CGPreflightPostEventAccess()` is false, and WindowServer logs `EventQuarantine: reject a post at the HID tap` for `CGEvent.post`. `CGEvent.postToPid` mouse clicks do not select cells either.
+- Per-target System & App Protection Override (Choose Apps, Kindle for Mac only) allows AX requests to Kindle. It does not allow synthetic input events. `CGPreflightPostEventAccess()` is false, and WindowServer logs `EventQuarantine: reject a post at the HID tap` for `CGEvent.post`. `CGEvent.postToPid` mouse clicks do not select cells either.
 - Posting input events belongs to the broad System & App Protection Override grant (Override System Protections). The app does not ask for it.
-- Pure Accessibility is enough for per-book actions. `AXShowMenu` on a cell opens its context menu. The items are `AXButton` elements with identifiers ending in `Action`: Add to Collection, Mark as Read or Mark as Unread, Remove Download, Download or Download with Audible. `AXPress` on the item runs it. `CancelBookSelectionAction` closes the menu.
+- Pure AX actions are enough for per-book actions. `AXShowMenu` on a cell opens its context menu. The items are `AXButton` elements with identifiers ending in `Action`: Add to Collection, Mark as Read or Mark as Unread, Remove Download, Download or Download with Audible. `AXPress` on the item runs it. `CancelBookSelectionAction` closes the menu.
 - `AXScrollDownByPage` and `AXScrollUpByPage` scroll the grid. `AXScrollToVisible` brings a found cell on screen. `AXPress` on a book cell opens the book details sheet or the reader, so never use it to select a book.
-- `AXSelected` is not settable on a cell. The Edit > Select All menu item is disabled in the library grid. There is no pure-Accessibility way to select specific cells, so `select-in-kindle` needs synthetic clicks.
+- `AXSelected` is not settable on a cell. The Edit > Select All menu item is disabled in the library grid. There is no pure-AX way to select specific cells, so `select-in-kindle` needs synthetic clicks.
 - `AXPress` on `Close Book`, then `AXCancel` on `ReaderView`, then Escape closes the reader before the library work starts. A details sheet has a `Close` button.
-- When the Choose Apps entry is Ask First, macOS shows `Allow "Kindle macOS Automator.app" to temporarily control "Kindle.app"?` with Allow Until Tomorrow. That is the temporary approval. Set the target to At Any Time in the Choose Apps sheet or its info panel to keep access. A temporary grant stops giving the full Accessibility tree after the target restarts or the screen locks. The tree then returns nested `AXApplication` elements, which means no access.
+- When the Choose Apps entry is Ask First, macOS shows `Allow "Kindle macOS Automator.app" to temporarily control "Kindle.app"?` with Allow Until Tomorrow. That is the temporary approval. Set the target to At Any Time in the Choose Apps sheet or its info panel to keep access. A temporary grant stops giving the full AX tree after the target restarts or the screen locks. The tree then returns nested `AXApplication` elements, which means no access.
 
-### Accessibility tree
+### AX tree
 
 - Dump each element with role, subrole, title, description, identifier, value, position, size, and actions. The selection count lives in the selection bar's `kAXIdentifierAttribute` (for example `1 item selected`), not its description.
 - The selection bar element is recreated on updates. Never keep a cached AX element. Find it again after each click.
@@ -266,7 +266,7 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 - Speech is the opening and closing announcement only. Do not add interim announcements; they queued up, arrived late, and made finished runs look active. The opening announcement blocks before any click.
 - A real keyboard Escape aborts at any check. Check the abort flag before and after every click, during every sleep, and before the menu press.
 - Take a screenshot on any click that does not register. Use it when AX readings and visible state disagree. Screen Recording is optional for the app; capture skips and logs when the grant is absent.
-- Write the Accessibility tree on failures into the diagnostics folder: `actions-open.txt`, `click-failure-tree.txt`, `series-open-failure.txt`, and `series-back-failure.txt`.
+- Write the AX tree on failures into the diagnostics folder: `actions-open.txt`, `click-failure-tree.txt`, `series-open-failure.txt`, and `series-back-failure.txt`.
 
 ### Kindle download behaviour
 
@@ -280,7 +280,7 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 - Dependencies: `bevry-vibes/macos-tcc` 0.1.2 (`MacosTCC`) and `bevry-vibes/say-voice` pinned to a revision (`SayVoiceCore`, and the source of the bundled script).
 - `scripts/build.sh` builds the release binary, creates the app bundle with `assets/Info.plist`, `assets/AppIcon.icns`, and the generated `say-voice.swift`, signs with `Bevry Self-Signing`, installs to `~/Applications/Kindle macOS Automator.app`, registers it with LaunchServices, and links `/usr/local/bin/kindle-macos-automator` to the app binary.
 - The CLI and the GUI are the same binary. Arguments that name a CLI command start the CLI. No arguments, `--background`, or a LaunchServices `-psn` argument start the app.
-- Permissions for the app: Files & Folders access to the Kindle app data container (required for the library database), Accessibility (required), Input Monitoring (required for Escape), Screen Recording (optional, diagnostics only). A new bundle id needs a one-time grant for the first three. The banner's Request Permissions button opens the Files & Folders pane and asks for Accessibility and Input Monitoring.
+- Permissions for the app: Files & Folders access to the Kindle app data container (required for the library database), System & App Protection Override (required), Input Monitoring (required for Escape), Screen Recording (optional, diagnostics only). A new bundle id needs a one-time grant for the first three. The banner's Request Permissions button opens the Files & Folders pane and asks for System & App Protection Override and Input Monitoring.
 - macOS 27 denies access to another app's data container by default and does not prompt. The user grants access to the specific folder in System Settings > Privacy & Security > Files & Folders. Full Disk Access also works, but it is a superset and is not required. See the permissions lesson in section 4.
 - Release artifacts: zip the app with `ditto -c -k --keepParent` and attach a `.sha256` sidecar. Follow the release flow in bevry-vibes skills.
 
@@ -295,12 +295,12 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 | Queue in memory only | No action starts after launch without a new request. | The user asks to resume a queue across restarts. |
 | Requirement: macOS 27 and Swift 6.4 | The app is for the latest rolling release whose stable release is at least three months old. | A newer stable release passes the three-month age. |
 | say-voice as a Swift Package dependency, script run by `/usr/bin/swift` | No external install. The script keeps Siri natural voices. | Apple lets third-party apps list Siri voices directly. |
-| Table data from BookData.sqlite, actions through Accessibility | The database is fast, complete for metadata, and read-only. Only actions need the UI. | Amazon changes the database schema. |
+| Table data from BookData.sqlite, actions through AX | The database is fast, complete for metadata, and read-only. Only actions need the UI. | Amazon changes the database schema. |
 | Series from `ZGROUP` and `ZGROUPITEM`, with a discovered-series fallback | The database has the membership list without touching Kindle. The grid still gets the final word. | Kindle stores series only in the UI again. |
-| Per-book context menus for Download, Remove Download, and Mark as Unread | Works with Kindle-only Accessibility, needs no synthetic input, and has no selection state to lose. | Kindle removes a menu item, or bulk selection becomes available without input events. |
-| Select in Kindle needs input-event access | Synthetic clicks are blocked under per-target Accessibility on macOS 27.3. | Apple adds per-target event posting, or the user grants Override System Protections. |
-| Collection membership through the per-book Add to Collection sheet | Works with Kindle-only Accessibility, avoids selection limits, toggles through one sheet, and the database confirms every change. | Kindle exposes a direct collection action or bulk collection editing. |
-| Collection creation and removal through sidebar and All collections menus | Pure Accessibility, verified against the database, and no synthetic input is needed. | Kindle changes the sidebar or collection tile menus. |
+| Per-book context menus for Download, Remove Download, and Mark as Unread | Works with Kindle-only System & App Protection Override, needs no synthetic input, and has no selection state to lose. | Kindle removes a menu item, or bulk selection becomes available without input events. |
+| Select in Kindle needs input-event access | Synthetic clicks are blocked under per-target System & App Protection Override on macOS 27.3. | Apple adds per-target event posting, or the user grants Override System Protections. |
+| Collection membership through the per-book Add to Collection sheet | Works with Kindle-only System & App Protection Override, avoids selection limits, toggles through one sheet, and the database confirms every change. | Kindle exposes a direct collection action or bulk collection editing. |
+| Collection creation and removal through sidebar and All collections menus | Pure AX actions, verified against the database, and no synthetic input is needed. | Kindle changes the sidebar or collection tile menus. |
 | Create from Selection creates first, then adds books | One creation path, clear errors, and the same membership engine as manual Add to Collection. | The Add to New Collection sheet becomes faster or more reliable than the sidebar path. |
 | Only, Select, and Unselect share `SelectionMode` in Core | One testable definition for union, replacement, and subtraction. | Selection rules gain another operation. |
 | Automated reading collections are opt-in and off by default | Taking over an existing collection with the same name rewrites the user's manual membership. A single checkbox fits the request and keeps every other launch untouched. | Never make it run without the user's click. |
@@ -312,7 +312,7 @@ These rules come from live work with Kindle for Mac 7.71 (bundle id `com.amazon.
 - Mark as Read: the toolbar button and count exist but are disabled.
 - Automated reading collections: the rules and planner for Unread, Reading, and Read have unit tests, including a check that a manual Finished collection is never planned. Live verification is still needed with a library that has no manual collection named Unread, Reading, or Read, and the user should confirm the rules and thresholds before enabling the checkbox.
 - Verify the per-book menu engine live: Download, Remove Download, and Mark as Unread against a Kindle window, including any confirmation dialog.
-- Select in Kindle works only when input-event access is present. Document the override option or find a pure-Accessibility selection path if Apple adds one.
+- Select in Kindle works only when input-event access is present. Document the override option or find a pure-AX selection path if Apple adds one.
 - MCP server: `kindle-macos-automator mcp` over stdio, forwarding `books_list`, `enqueue_action`, `queue_status`, and `queue_wait` to the same socket.
 - CI workflow: `swift build` and `swift test` on the pinned Xcode image, plus a bundle build check.
 - Release workflow: version bump, annotated tag with the changelog, and zipped app artifact with a checksum.

@@ -3,15 +3,15 @@ import Foundation
 import KindleAutomatorCore
 import MacosTCC
 
-/// Accessibility access limited to the Kindle for Mac app.
+/// System & App Protection Override access limited to the Kindle for Mac app.
 ///
 /// macOS 27.3 lets the user allow an app to control a specific app instead of
 /// every app on the Mac. The app asks for Kindle only. On macOS 27.0 to 27.2
-/// the global Accessibility check is the only option.
+/// the global System & App Protection Override check is the only option.
 public enum KindleAccess {
 	public static let targetBundleIdentifier = AppInfo.kindleBundleIdentifier
 
-	/// Whether this app may send Accessibility requests to Kindle for Mac.
+	/// Whether this app may send AX requests to Kindle for Mac.
 	public static func accessibilityStatus() -> TCCStatus {
 		if #available(macOS 27.3, *) {
 			let options = [targetOption: targetBundleIdentifier] as CFDictionary

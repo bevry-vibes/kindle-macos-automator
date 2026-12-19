@@ -75,8 +75,8 @@ private final class ActionRun: @unchecked Sendable {
 
 /// Runs one queued action against the Kindle for Mac app.
 ///
-/// The engine uses Accessibility only. On macOS 27.3 the app holds per-target
-/// Accessibility for Kindle, which allows Accessibility requests and menu
+/// The engine uses AX actions only. On macOS 27.3 the app holds per-target
+/// System & App Protection Override for Kindle, which allows AX requests and menu
 /// actions on Kindle but no synthetic input events. Download, Remove Download,
 /// and Mark as Unread therefore use each book's context menu. Select in Kindle
 /// needs synthetic clicks and runs only when input-event access is present.
@@ -184,7 +184,7 @@ public final class AutomatorEngine: @unchecked Sendable {
 	private func prepareDriver() throws -> KindleDriver {
 		guard KindleAccess.accessibilityStatus() == .granted else {
 			_ = KindleAccess.requestAccessibility()
-			throw EngineError.permission("Accessibility to control Kindle for Mac is not granted to Kindle macOS Automator. Allow Kindle macOS Automator to control Kindle for Mac in System Settings, then run the action again.")
+			throw EngineError.permission("System & App Protection Override for Kindle for Mac is not granted to Kindle macOS Automator. Allow Kindle macOS Automator to control Kindle for Mac in System Settings > Privacy & Security > System & App Protection Override, then run the action again.")
 		}
 		guard MacosTCC.inputMonitoring() == .granted else {
 			_ = MacosTCC.request(.inputMonitoring)

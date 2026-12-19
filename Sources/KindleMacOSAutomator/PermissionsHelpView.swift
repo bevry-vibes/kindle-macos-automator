@@ -13,7 +13,7 @@ struct PermissionsHelpView: View {
 			VStack(alignment: .leading, spacing: 14) {
 				Text("Permission steps")
 					.font(.title3.weight(.semibold))
-				Text("Kindle macOS Automator needs three permissions. macOS 27.3 asks for Accessibility per app. It does not show a prompt for this app and does not fill the Choose Apps list. This window updates as you grant each permission.")
+				Text("Kindle macOS Automator needs three permissions. macOS 27.3 approves System & App Protection Override per target app. It does not show a prompt for this app and does not fill the Choose Apps list. This window updates as you grant each permission.")
 					.font(.callout)
 					.foregroundStyle(.secondary)
 					.fixedSize(horizontal: false, vertical: true)
@@ -29,10 +29,10 @@ struct PermissionsHelpView: View {
 				)
 
 				PermissionCard(
-					title: "2. Accessibility for Kindle for Mac",
+					title: "2. System & App Protection Override for Kindle for Mac",
 					granted: model.permissions.accessibilityGranted,
 					steps: [
-						"Open System Settings > Privacy & Security > Accessibility.",
+						"Open System Settings > Privacy & Security > System & App Protection Override.",
 						"Click + and choose Kindle macOS Automator.app (under Recently Requested).",
 						"Click Choose Apps. Do not click Override System Protections.",
 						"In the Choose Apps sheet, click + and choose Kindle (Amazon Kindle.app).",

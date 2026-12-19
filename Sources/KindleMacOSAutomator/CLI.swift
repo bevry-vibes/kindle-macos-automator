@@ -267,7 +267,7 @@ enum CLI {
 	private static func printStatus(_ status: StatusPayload) {
 		emit("Version: \(status.version) (pid \(status.pid))\(status.background ? " · background" : "")")
 		emit("Kindle for Mac: \(status.kindleRunning ? "running" : "not running")")
-		emit("Accessibility (Kindle for Mac): \(status.accessibility)")
+		emit("System & App Protection Override (Kindle for Mac): \(status.accessibility)")
 		emit("Input Monitoring: \(status.inputMonitoring)")
 		emit("Screen Recording: \(status.screenRecording)")
 		emit("Full Disk Access: \(status.fullDiskAccess)")
