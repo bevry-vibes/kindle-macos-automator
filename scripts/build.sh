@@ -8,7 +8,11 @@ APP_NAME="Kindle macOS Automator"
 EXECUTABLE="kindle-macos-automator"
 BUILD_DIR="$ROOT/build"
 APP="$BUILD_DIR/$APP_NAME.app"
-SIGN_IDENTITY="${BEVRY_SIGN_IDENTITY:-Bevry Self-Signing}"
+MACOS_TCC_DIR=${MACOS_TCC_DIR:-$ROOT/../macos-tcc}
+[ -x "$MACOS_TCC_DIR/scripts/sign-helper-app.sh" ] || {
+	echo "missing macos-tcc at $MACOS_TCC_DIR; set MACOS_TCC_DIR" >&2
+	exit 1
+}
 INSTALL_DIR="${INSTALL_DIR:-$HOME/Applications}"
 CLI_LINK_DIR="${CLI_LINK_DIR:-/usr/local/bin}"
 
@@ -41,13 +45,7 @@ cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 	sed '/^import SayVoiceCore$/d' "$SAY_VOICE_CHECKOUT/Sources/SayVoiceCLI/main.swift"
 } > "$APP/Contents/Resources/say-voice.swift"
 
-if security find-identity -v -p codesigning 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
-	codesign --force --sign "$SIGN_IDENTITY" "$APP"
-	echo "signed with $SIGN_IDENTITY"
-else
-	echo "warning: signing identity '$SIGN_IDENTITY' not found; using an ad-hoc signature (permissions reset on every rebuild)" >&2
-	codesign --force --sign - "$APP"
-fi
+"$MACOS_TCC_DIR/scripts/sign-helper-app.sh" "$APP"
 
 mkdir -p "$INSTALL_DIR"
 rm -rf "$INSTALL_DIR/$APP_NAME.app"

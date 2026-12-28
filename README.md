@@ -29,7 +29,7 @@ Read [DESIGN.md](./DESIGN.md) for the architecture, the Kindle for Mac automatio
 ./scripts/build.sh
 ```
 
-The script builds the release binary, creates `Kindle macOS Automator.app`, generates the bundled `say-voice.swift` from the say-voice Swift Package, signs the app with the `Bevry Self-Signing` identity, installs it to `~/Applications`, and links `/usr/local/bin/kindle-macos-automator` to the app binary. Set `BEVRY_SIGN_IDENTITY` to use another signing identity, or `INSTALL_DIR` and `CLI_LINK_DIR` to install elsewhere.
+The script builds the release binary, creates `Kindle macOS Automator.app`, generates the bundled `say-voice.swift` from the say-voice Swift Package, signs the app through macos-tcc's `sign-helper-app.sh` (using `BEVRY_SIGN_IDENTITY` or the shared `Bevry Self-Signing` identity), installs it to `~/Applications`, and links `/usr/local/bin/kindle-macos-automator` to the app binary. Set `MACOS_TCC_DIR` to point at a macos-tcc clone, or `INSTALL_DIR` and `CLI_LINK_DIR` to install elsewhere.
 
 Run the tests with:
 

@@ -26,7 +26,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 
 - Read [DESIGN.md](./DESIGN.md) before you change the engine. It holds the Kindle for Mac lessons and the reason for each guard in `KindleDriver`.
 - Target macOS 27 with Swift 6.4 (`swift-tools-version: 6.4`, `.macOS(.v27)`). Move both together when a newer rolling release has a stable release that is at least three months old.
-- Use `MacosTCC` from bevry-vibes/macos-tcc for permission status and requests. Do not call the TCC APIs directly.
+- Use `MacosTCC` from bevry-vibes/macos-tcc for permission status and requests, and macos-tcc's `sign-helper-app.sh` for signing. Do not call the TCC APIs directly or duplicate signing steps.
 - The app needs Files & Folders access to the Kindle app data container to read the Kindle database, plus System & App Protection Override for Kindle for Mac only and Input Monitoring to act. Use `KindleAccess` for the per-target System & App Protection Override check and request on macOS 27.3; do not ask for control of all apps. macOS 27 denies other-app data access by default and does not prompt. Keep the Files & Folders pane as the request path in the banner, and do not ask for Full Disk Access: it is a superset that the app does not need.
 - Use `SayVoiceCore` from bevry-vibes/say-voice. `scripts/build.sh` generates the bundled `say-voice.swift` from the SwiftPM checkout, and the app runs it with `/usr/bin/swift`. Never call `/usr/bin/say` or an external `say-voice` install.
 - Never grant System & App Protection Override or Input Monitoring to a terminal, Ghostty, or OpenCode. Launch the signed app from `~/Applications` when it must request a permission.
